@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import HTML from "./ui.html";
@@ -563,7 +563,7 @@ function app(origin: string) {
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
     featureList: PAGES.map((p) => p.link).concat(["Still frames from video", "Remove audio from video"]),
-    license: "https://www.gnu.org/licenses/agpl-3.0.html",
+    license: "https://opensource.org/licenses/MIT",
     sameAs: [REPO],
     publisher: { "@type": "Organization", "@id": "https://shiftbloom.studio/#org", name: "shiftbloom studio", url: "https://shiftbloom.studio" },
   };
@@ -654,7 +654,7 @@ const llms = (origin: string, env: Env) => `# convert.
 
 > A free, open source file converter. Images and short videos are converted on Cloudflare (Images, Stream, Media Transformations) and deleted after 24 hours. WebM, GIF and audio are converted by ffmpeg.wasm inside the visitor's browser and never uploaded.
 
-- No account, no cookies. Licensed AGPL-3.0-or-later.
+- No account, no cookies. Licensed MIT.
 - Source and self-hosting guide: ${REPO}
 - Made by shiftbloom studio: https://shiftbloom.studio
 

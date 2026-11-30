@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 // Bindings, variables and secrets of the Worker (see wrangler.jsonc).
 

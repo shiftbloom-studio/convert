@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 // Copy and metadata for the start page and the format landing pages.
 // Each format page loads the same converter with a preset target and adds its own article.
