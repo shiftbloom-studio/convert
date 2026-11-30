@@ -2,7 +2,7 @@
 
 convert turns the file you have into the file you need. Images and short videos are handled by Cloudflare Images and Stream and deleted after 24 hours. Everything else runs through ffmpeg.wasm in the browser and never leaves the visitor's machine.
 
-**Live:** [convert.shiftbloom.studio](https://convert.shiftbloom.studio), free and without an account · **License:** AGPL-3.0-or-later
+**Live:** [convert.shiftbloom.studio](https://convert.shiftbloom.studio), free and without an account · **License:** MIT
 
 Before converting, people choose where it happens. "On Cloudflare" is faster and uploads the file. "In your browser" is slower and keeps the file on the device. Each row in the list shows which of the two it will use, and limits are checked before anything is uploaded.
 
@@ -155,12 +155,12 @@ Please don't report vulnerabilities in public issues. Use GitHub's private vulne
 
 Copyright © 2026 shiftbloom studio and contributors.
 
-convert is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`).
+convert is free software: you can redistribute it and/or modify it under the terms of the [MIT License](LICENSE).
 
-If you run a modified version as a network service, the AGPL requires you to offer its source code to your users. The "Read the code" link in the UI does this, so point it at your fork.
+The "Read the code" link points at this repository. If you fork the service, point it at your fork.
 
 Third-party components keep their own licenses. ffmpeg.wasm (`@ffmpeg/core`, GPL-2.0-or-later including x264) is fetched at runtime from jsDelivr, served by the Worker and is not part of this repository. The brand typefaces are served under their own licenses (ITF Free Font License, SIL OFL).
-Brand assets are not covered by the AGPL. That includes the Bloom mark, the wordmark, the typefaces and `src/og.png` with its source `assets/og.html`, so please don't use them for forks.
+Brand assets are not covered by the MIT License. That includes the Bloom mark, the wordmark, the typefaces and `src/og.png` with its source `assets/og.html`, so please don't use them for forks.
 
 ---
 

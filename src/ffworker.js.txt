@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 // Classic worker that runs ffmpeg.wasm (single-threaded core) fully in the browser.
 // Served by our own Worker (a cached copy of @ffmpeg/core 0.12.10), so no third party sees the visitor.

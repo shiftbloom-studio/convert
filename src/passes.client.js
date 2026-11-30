@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 //
 // Browser side of passes (see passes.js): fetch a batch of Privacy Pass tokens from stem and keep

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 // One cleaned log line per request, written when the Worker's logs are exported (POSTHOG_LOGS set).
 // Cloudflare's own invocation logs carry the full URL, and a job's URL is the link to its result,
