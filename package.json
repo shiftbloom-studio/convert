@@ -21,7 +21,7 @@
   "homepage": "https://convert.shiftbloom.studio",
   "devDependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
-    "@cloudflare/workers-types": "^5.20261127.1",
+    "@cloudflare/workers-types": "^5.20261128.1",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "wrangler": "^4.169.0"
