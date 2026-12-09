@@ -14,7 +14,21 @@ export const HOME: Home = {
   h1: "Your phone shot it in HEIC. The form wants a JPG.",
   lead: "Drop the file here and pick a format. Images up to 20 MB and videos up to 200 MB are converted on Cloudflare and deleted after a day. GIFs, WebM and audio are made by ffmpeg inside this tab, so those files never get uploaded.",
   example: { name: "IMG_2041.HEIC", to: "jpg", a: "3.1 MB", b: "840 KB", where: "cloud" },
-  updated: "2026-11-26",
+};
+
+/** When the copy of each page last changed, by slug ("" is the start page). Feeds the sitemap's lastmod and the
+ * JSON-LD dateModified, so bump the date with every real edit. Pages without an entry use the start page's date. */
+export const UPDATED: Record<string, string> = {
+  "": "2026-11-26",
+  "heic-to-jpg": "2026-11-25",
+  "mov-to-mp4": "2026-11-25",
+  "webp-to-png": "2026-11-25",
+  "png-to-webp": "2026-11-25",
+  "video-to-gif": "2026-11-25",
+  "mp4-to-mp3": "2026-11-25",
+  "mp3-to-mp4": "2026-11-26",
+  "jpg-to-avif": "2026-11-25",
+  "wav-to-mp3": "2026-11-25",
 };
 
 export const FAQ: [question: string, answer: string][] = [
@@ -28,7 +42,6 @@ export const FAQ: [question: string, answer: string][] = [
 export const PAGES: Page[] = [
   {
     slug: "heic-to-jpg",
-    updated: "2026-11-25",
     link: "HEIC to JPG",
     title: "Convert HEIC to JPG for free · convert.",
     desc: "Turn iPhone photos from HEIC into JPG so every upload form accepts them. Up to 20 MB per image, no account, nothing is stored.",
@@ -45,7 +58,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "mov-to-mp4",
-    updated: "2026-11-25",
     link: "MOV to MP4",
     title: "Convert MOV to MP4 for free · convert.",
     desc: "Turn iPhone and camera videos from MOV into MP4 with H.264. Up to 200 MB and ten minutes on Cloudflare, larger files right in your browser.",
@@ -62,7 +74,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "webp-to-png",
-    updated: "2026-11-25",
     link: "WebP to PNG",
     title: "Convert WebP to PNG for free · convert.",
     desc: "Turn WebP images saved from the web into PNG so every program can open them. Up to 20 MB per image, no account, nothing is stored.",
@@ -79,7 +90,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "png-to-webp",
-    updated: "2026-11-25",
     link: "PNG to WebP",
     title: "Convert PNG to WebP for free · convert.",
     desc: "Turn PNG images and screenshots into WebP and cut the file size for your website. With a quality setting and maximum width, no account.",
@@ -96,7 +106,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "video-to-gif",
-    updated: "2026-11-25",
     link: "Video to GIF",
     title: "Convert video to GIF in your browser · convert.",
     desc: "Make a GIF from a short video without uploading it. ffmpeg runs in your browser and builds a colour palette for every GIF.",
@@ -113,7 +122,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "mp4-to-mp3",
-    updated: "2026-11-25",
     link: "MP4 to MP3",
     title: "Convert MP4 to MP3 without uploading · convert.",
     desc: "Save the sound of an MP4 video as MP3. Runs entirely in your browser with ffmpeg, the video is never uploaded.",
@@ -130,7 +138,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "mp3-to-mp4",
-    updated: "2026-11-26",
     link: "MP3 to MP4",
     title: "Turn an MP3 and a cover image into an MP4 · convert.",
     desc: "Put your MP3 and its cover art together in one MP4 video for YouTube and other video sites. Runs in your browser, nothing is uploaded.",
@@ -147,7 +154,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "jpg-to-avif",
-    updated: "2026-11-25",
     link: "JPG to AVIF",
     title: "Convert JPG to AVIF for free · convert.",
     desc: "Turn JPG photos into AVIF and often halve their size for your website. With a quality setting, up to 20 MB per image, no account.",
@@ -164,7 +170,6 @@ export const PAGES: Page[] = [
   },
   {
     slug: "wav-to-mp3",
-    updated: "2026-11-25",
     link: "WAV to MP3",
     title: "Convert WAV to MP3 without uploading · convert.",
     desc: "Turn WAV recordings into MP3 right in your browser. The file shrinks about seven times and never leaves your device.",
