@@ -5,7 +5,7 @@ import HTML from "./ui.html";
 import { faviconSvg } from "./bloom.ts";
 import FFWORKER from "./ffworker.js.txt";
 import OG from "./og.png";
-import { HOME, FAQ, PAGES, REPO } from "./pages.ts";
+import { HOME, FAQ, PAGES, REPO, UPDATED } from "./pages.ts";
 import { LEGAL, legalPage } from "./legal.ts";
 import { requestLine } from "./accesslog.ts";
 import { phCapture, phException, phProxy, phScriptTag } from "./posthog.ts";
@@ -548,6 +548,7 @@ const BY_SLUG = Object.fromEntries(PAGES.map((p) => [p.slug, p]));
 /** Paths reported to PostHog as they are: the converter pages and the legal pages. Job URLs and anything else become /[private]. */
 const PH_KEEP = new RegExp(`^/(${[...PAGES.map((p) => p.slug), ...Object.keys(LEGAL)].map((s) => s.replace(/[^a-z0-9-]/gi, "")).join("|")})?$`);
 const fill = (tpl: string, map: Record<string, string>) => tpl.replace(/__([A-Z0-9]+)__/g, (m, k) => (k in map ? map[k] : m));
+const updated = (slug: string) => UPDATED[slug] ?? UPDATED[""];
 const faqText = (a: string, env: Env) => a.replace("__IMG_DAY__", env.IMAGE_DAILY_PER_IP).replace("__JOB_DAY__", env.JOB_DAILY_PER_IP);
 
 function app(origin: string) {
@@ -572,8 +573,32 @@ function app(origin: string) {
 function renderPage(page: Page | null, env: Env, origin: string) {
   const p: Home = page || HOME;
   const url = origin + "/" + p.slug;
-  const graph: object[] = [app(origin)];
+  const graph: object[] = [
+    app(origin),
+    { "@type": "WebSite", "@id": origin + "/#site", name: "convert.", url: origin + "/", inLanguage: "en", publisher: { "@id": "https://shiftbloom.studio/#org" } },
+    {
+      "@type": "WebPage",
+      "@id": url + "#page",
+      url,
+      name: p.title,
+      description: p.desc,
+      inLanguage: "en",
+      isPartOf: { "@id": origin + "/#site" },
+      about: { "@id": origin + "/#app" },
+      primaryImageOfPage: { "@type": "ImageObject", url: origin + "/og.png", width: 1200, height: 630 },
+      dateModified: updated(p.slug),
+      ...(page && { breadcrumb: { "@id": url + "#breadcrumb" } }),
+    },
+  ];
   if (page) {
+    graph.push({
+      "@type": "BreadcrumbList",
+      "@id": url + "#breadcrumb",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "convert.", item: origin + "/" },
+        { "@type": "ListItem", position: 2, name: page.link, item: url },
+      ],
+    });
     graph.push({
       "@type": "HowTo",
       name: p.h1.replace(/\.$/, ""),
@@ -633,9 +658,8 @@ a:hover{box-shadow:inset 0 0 0 1px #C81040;color:#C81040}a.home{background:#FF2E
 <nav aria-label="Common conversions">${PAGES.map((p) => `<a href="/${p.slug}">${esc(p.link)}</a>`).join("")}</nav></main></body></html>`;
 
 function sitemap(origin: string) {
-  const day = "2026-11-25";
-  const urls = ["", ...PAGES.map((p) => p.slug)]
-    .map((s) => `<url><loc>${origin}/${s}</loc><lastmod>${day}</lastmod></url>`).join("");
+  const urls = [HOME, ...PAGES]
+    .map((p) => `<url><loc>${origin}/${p.slug}</loc><lastmod>${updated(p.slug)}</lastmod></url>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`;
 }
 
@@ -767,9 +791,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {
     const started = Date.now();
+    // HEAD gets the GET answer; the runtime drops the body. Crawlers and uptime monitors check pages this way.
+    const head = req.method === "HEAD";
     let res: Response;
     try {
-      res = await route(req, env, ctx);
+      res = await route(head ? new Request(req, { method: "GET" }) : req, env, ctx);
     } catch (e) {
       console.error(e);
       void phException(env, ctx, e, { where: "fetch" });

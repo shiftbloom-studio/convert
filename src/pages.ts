@@ -16,6 +16,21 @@ export const HOME: Home = {
   example: { name: "IMG_2041.HEIC", to: "jpg", a: "3.1 MB", b: "840 KB", where: "cloud" },
 };
 
+/** When the copy of each page last changed, by slug ("" is the start page). Feeds the sitemap's lastmod and the
+ * JSON-LD dateModified, so bump the date with every real edit. Pages without an entry use the start page's date. */
+export const UPDATED: Record<string, string> = {
+  "": "2026-11-26",
+  "heic-to-jpg": "2026-11-25",
+  "mov-to-mp4": "2026-11-25",
+  "webp-to-png": "2026-11-25",
+  "png-to-webp": "2026-11-25",
+  "video-to-gif": "2026-11-25",
+  "mp4-to-mp3": "2026-11-25",
+  "mp3-to-mp4": "2026-11-26",
+  "jpg-to-avif": "2026-11-25",
+  "wav-to-mp3": "2026-11-25",
+};
+
 export const FAQ: [question: string, answer: string][] = [
   ["Are my files stored?", "Images are not. Cloudflare converts them and sends them straight back. Videos and their results sit in Cloudflare R2 for at most 24 hours and are then deleted automatically."],
   ["Which formats never leave my device?", "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser. If you switch to “In your browser” before converting, images and MP4 videos stay on your device as well."],
