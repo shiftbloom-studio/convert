@@ -572,8 +572,32 @@ function app(origin: string) {
 function renderPage(page: Page | null, env: Env, origin: string) {
   const p: Home = page || HOME;
   const url = origin + "/" + p.slug;
-  const graph: object[] = [app(origin)];
+  const graph: object[] = [
+    app(origin),
+    { "@type": "WebSite", "@id": origin + "/#site", name: "convert.", url: origin + "/", inLanguage: "en", publisher: { "@id": "https://shiftbloom.studio/#org" } },
+    {
+      "@type": "WebPage",
+      "@id": url + "#page",
+      url,
+      name: p.title,
+      description: p.desc,
+      inLanguage: "en",
+      isPartOf: { "@id": origin + "/#site" },
+      about: { "@id": origin + "/#app" },
+      primaryImageOfPage: { "@type": "ImageObject", url: origin + "/og.png", width: 1200, height: 630 },
+      dateModified: p.updated,
+      ...(page && { breadcrumb: { "@id": url + "#breadcrumb" } }),
+    },
+  ];
   if (page) {
+    graph.push({
+      "@type": "BreadcrumbList",
+      "@id": url + "#breadcrumb",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "convert.", item: origin + "/" },
+        { "@type": "ListItem", position: 2, name: page.link, item: url },
+      ],
+    });
     graph.push({
       "@type": "HowTo",
       name: p.h1.replace(/\.$/, ""),
@@ -633,9 +657,8 @@ a:hover{box-shadow:inset 0 0 0 1px #C81040;color:#C81040}a.home{background:#FF2E
 <nav aria-label="Common conversions">${PAGES.map((p) => `<a href="/${p.slug}">${esc(p.link)}</a>`).join("")}</nav></main></body></html>`;
 
 function sitemap(origin: string) {
-  const day = "2026-11-25";
-  const urls = ["", ...PAGES.map((p) => p.slug)]
-    .map((s) => `<url><loc>${origin}/${s}</loc><lastmod>${day}</lastmod></url>`).join("");
+  const urls = [HOME, ...PAGES]
+    .map((p) => `<url><loc>${origin}/${p.slug}</loc><lastmod>${p.updated}</lastmod></url>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`;
 }
 

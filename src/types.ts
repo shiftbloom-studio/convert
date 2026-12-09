@@ -40,8 +40,8 @@ export interface Env extends PostHogEnv {
 /** The example file card at the top of a page. */
 export type Example = { name: string; to: string; a: string; b: string; where: "cloud" | "local" };
 
-/** The start page. */
-export type Home = { slug: string; title: string; desc: string; h1: string; lead: string; example: Example };
+/** The start page. `updated` is the ISO date of the last real change to the page's copy (sitemap lastmod, JSON-LD dateModified). */
+export type Home = { slug: string; title: string; desc: string; h1: string; lead: string; example: Example; updated: string };
 
 /** A format landing page: the start page plus a preset target and its own article. */
 export type Page = Home & {
