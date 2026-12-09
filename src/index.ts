@@ -767,9 +767,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {
     const started = Date.now();
+    // HEAD gets the GET answer; the runtime drops the body. Crawlers and uptime monitors check pages this way.
+    const head = req.method === "HEAD";
     let res: Response;
     try {
-      res = await route(req, env, ctx);
+      res = await route(head ? new Request(req, { method: "GET" }) : req, env, ctx);
     } catch (e) {
       console.error(e);
       void phException(env, ctx, e, { where: "fetch" });
