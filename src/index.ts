@@ -663,16 +663,10 @@ function sitemap(origin: string) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`;
 }
 
-// Search and AI answer engines are welcome; AI training crawlers are not
-// (they are also blocked by a WAF rule at the edge).
-const AI_TRAINING_CRAWLERS = [
-  "GPTBot", "ClaudeBot", "anthropic-ai", "CCBot", "Google-Extended", "Applebot-Extended",
-  "Bytespider", "Amazonbot", "meta-externalagent", "cohere-ai", "MistralAI-Training", "Diffbot",
-];
+// Search engines, AI answer engines and AI training crawlers are all welcome.
 const robots = (origin: string) =>
-  "User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=no\nAllow: /\nDisallow: /api/\n\n" +
-  AI_TRAINING_CRAWLERS.map((bot) => `User-agent: ${bot}`).join("\n") +
-  `\nDisallow: /\n\nSitemap: ${origin}/sitemap.xml\n`;
+  "User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nDisallow: /api/\n\n" +
+  `Sitemap: ${origin}/sitemap.xml\n`;
 
 const llms = (origin: string, env: Env) => `# convert.
 
