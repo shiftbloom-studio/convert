@@ -129,6 +129,7 @@ The page sends `files_added` (counts by kind), `conversion_started`, `conversion
 ```sh
 cp .dev.vars.example .dev.vars   # Turnstile test secret
 npm run dev                      # wrangler dev --remote (Images, Media and Stream need remote bindings)
+npm run typecheck                # tsc for the Worker and for the scripts
 npm run check                    # type check, syntax check of the browser scripts, tests
 npm run build                    # wrangler dry run into dist/
 ```
