@@ -325,10 +325,10 @@ const SITEKEY = "__SITEKEY__";
 const PRESET = __PRESET__;
 const $ = (s, r = document) => r.querySelector(s);
 const MB = 1024 * 1024;
-const LIM = { image: 20 * MB, video: 200 * MB, mp4: 100 * MB, seconds: 600, coverSeconds: 2 * 3600, coverPixels: 50e6, coverSide: 12000, coverMin: 64 };
+const LIM = { image: 20 * MB, video: 200 * MB, mp4: 100 * MB, mp4Seconds: 60, seconds: 600, coverSeconds: 2 * 3600, coverPixels: 50e6, coverSide: 12000, coverMin: 64 };
 const fmtSize = (b) => b >= MB ? (b / MB).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 const ext = (n) => (n.includes(".") ? n.split(".").pop() : "").toLowerCase();
-const isMp4 = (f) => f.type === "video/mp4" || /\.(mp4|m4v)$/i.test(f.name);
+const isMp4 = (f) => f.type === "video/mp4" || (!f.type && /\.(mp4|m4v)$/i.test(f.name)); // same rule as createJob
 const E = (msg, detail) => Object.assign(new Error(msg), { detail });
 // Usage statistics (only when PostHog is on): kinds, extensions, formats and timings, never names, sizes or messages.
 const track = (e, p) => window.sbTrack && window.sbTrack(e, p);
@@ -458,6 +458,8 @@ function check(it, m = modeOf(it), t = it.sel.value) {
       if (f.size > LIM.video) return { block: 1, msg: `This video is ${fmtSize(f.size)}. Cloudflare takes up to 200 MB.`, fix: "local" };
       if (it.duration > LIM.seconds) return { block: 1, msg: `This video is ${Math.round(it.duration / 60)} minutes long and Cloudflare stops at 10. Pick an in-browser format instead. It's slower but has no time limit.`, fix: "local" };
       if ((t === "jpg" || t === "png") && !(isMp4(f) && f.size <= LIM.mp4)) return { block: 1, msg: "Cloudflare only takes still frames from MP4s up to 100 MB. Your browser can do it with any video.", fix: "local" };
+      const o = options(), short = isMp4(f) && f.size <= LIM.mp4 && it.duration > 0 && it.duration <= LIM.mp4Seconds;
+      if (t === "mp4" && (o.width || o.mute) && !short) return { block: 1, msg: "Cloudflare can only resize a video or remove its audio when it's an MP4 of up to a minute and 100 MB. Your browser can do it with any video.", fix: "local" };
     }
   } else {
     if (it.kind === "image" && unreadable)
@@ -833,7 +835,7 @@ async function convertVideoCloud(it, target) {
     setP(it, 0.01, "Checking you're human …");
     const token = await serialToken();
     const r = await fetch("/api/jobs", { method: "POST", headers: { "content-type": "application/json", ...passHeader(pass) },
-      body: JSON.stringify({ name: it.file.name, size: it.file.size, type: it.file.type, target, width: o.width, mute: o.mute, turnstile: token }) });
+      body: JSON.stringify({ name: it.file.name, size: it.file.size, type: it.file.type, target, duration: it.duration, width: o.width, mute: o.mute, turnstile: token }) });
     return { r, job: await r.json().catch(() => ({})) };
   };
   let pass = passFor("videos");
@@ -911,6 +913,7 @@ document.querySelectorAll("input[name=mode]").forEach((r) => r.onchange = () => 
 const drop = $("#drop"), input = $("#file");
 drop.onclick = () => input.click();
 drop.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), input.click());
+for (const id of ["#width", "#mute"]) $(id).addEventListener("input", () => items.filter((i) => i.kind).forEach(refresh));
 input.onchange = () => { addFiles(input.files); input.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");

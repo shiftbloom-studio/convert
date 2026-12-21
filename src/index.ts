@@ -11,6 +11,7 @@ import { requestLine } from "./accesslog.ts";
 import { phCapture, phException, phProxy, phScriptTag } from "./posthog.ts";
 import PASSES_JS from "./passes.client.js";
 import { spendPass, unspendPass, passConfig, passIssuer, SpentPasses } from "./passes.ts";
+import { MEDIA_BYTES, pickEngine } from "./engine.ts";
 import type { Env, Home, Job, Page } from "./types.ts";
 
 export { SpentPasses };
@@ -18,8 +19,6 @@ export { SpentPasses };
 const MB = 1024 * 1024;
 const LIMITS = {
   imageBytes: 20 * MB, // Images binding input limit
-  mediaBytes: 100 * MB, // Media Transformations input limit
-  streamBytes: 200 * MB, // Stream basic direct upload limit
   maxDurationSeconds: 600,
 };
 const IMAGE_PIXELS = 50e6; // decompression bombs: refuse anything larger before decoding it
@@ -371,7 +370,7 @@ async function handleImage(req: Request, env: Env, url: URL, ctx: ExecutionConte
   }
 }
 
-type JobRequest = { name?: string; size?: number; type?: string; target?: string; width?: unknown; mute?: unknown; time?: string; turnstile?: unknown };
+type JobRequest = { name?: string; size?: number; type?: string; target?: string; duration?: unknown; width?: unknown; mute?: unknown; time?: string; turnstile?: unknown };
 
 async function createJob(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
   if (!sameOrigin(req, url)) return err("This only works from the convert page.", 403);
@@ -379,25 +378,28 @@ async function createJob(req: Request, env: Env, url: URL, ctx: ExecutionContext
   const { success } = await env.JOB_LIMIT.limit({ key: ip });
   if (!success) return err("Too many requests. Wait a minute and try again.", 429);
   const body = await req.json<JobRequest>().catch(() => ({}) as JobRequest);
-  const { name, size, type, target, width, mute, time, turnstile } = body as JobRequest & { size: number; target: string };
+  const { name, size, type, target, duration, width, mute, time, turnstile } = body as JobRequest & { size: number; target: string };
   if (!VIDEO_TARGETS[target]) return err("Unknown target format.");
   if (!(size > 0)) return err("The file is missing.");
   if (!/^video\//.test(type || "") && !VIDEO_EXT.test(name || "")) return err("Cloudflare only takes videos here. Your browser can convert this file.", 415);
   if (!(await verifyTurnstile(env, turnstile, req, url))) return err("The bot check failed. Reload the page and try again.", 403);
 
-  // MOV usually carries HEVC, which only Stream reads reliably, so only real MP4 takes the fast path.
+  // MOV usually carries HEVC, which only Stream reads reliably, so only short, real MP4 takes the fast path.
   const isMp4 = /^video\/mp4$/.test(type || "") || (!type && /\.(mp4|m4v)$/i.test(name || ""));
-  let engine: Job["engine"];
-  if (isMp4 && size <= LIMITS.mediaBytes) engine = "media";
-  else if (size <= LIMITS.streamBytes && VIDEO_TARGETS[target].mode !== "frame") engine = "stream";
-  else if (VIDEO_TARGETS[target].mode === "frame") return err("Cloudflare only takes still frames from MP4s up to 100 MB. Your browser can do it with any video.");
-  else return err(`This video is ${(size / MB).toFixed(1)} MB. Cloudflare takes up to 200 MB.`, 413);
+  const maxWidth = Math.min(+(width as number) || 0, 2000);
+  const pick = pickEngine({ mp4: isMp4, size, seconds: Number(duration) || 0, mode: VIDEO_TARGETS[target].mode, width: maxWidth, mute: !!mute });
+  if ("error" in pick) {
+    if (pick.error === "frame") return err("Cloudflare only takes still frames from MP4s up to 100 MB. Your browser can do it with any video.");
+    if (pick.error === "options") return err("Cloudflare can only resize a video or remove its audio when it's an MP4 of up to a minute and 100 MB. Your browser can do it with any video.");
+    return err(`This video is ${(size / MB).toFixed(1)} MB. Cloudflare takes up to 200 MB.`, 413);
+  }
+  const { engine } = pick;
 
   const daily = await takeDaily(req, env, url, "job", +env.JOB_DAILY_PER_IP, +env.JOB_DAILY_GLOBAL, ip);
   if (daily) return daily;
 
   const id = crypto.randomUUID();
-  const options = JSON.stringify({ target, width: Math.min(+(width as number) || 0, 2000) || undefined, mute: !!mute, time: /^\d+(\.\d+)?s$/.test(time || "") ? time : undefined });
+  const options = JSON.stringify({ target, width: maxWidth || undefined, mute: !!mute, time: /^\d+(\.\d+)?s$/.test(time || "") ? time : undefined });
   let upload: { method: string; url: string; field?: string; then?: string };
   let streamUid: string | null = null;
   if (engine === "media") {
@@ -433,7 +435,7 @@ async function handleUpload(req: Request, env: Env, id: string, url: URL) {
   if (!job || job.engine !== "media" || job.status !== "uploading") return err("Job not found.", 404);
   if (job.ip_hash !== (await ipHash(req, env))) return err("Job not found.", 404);
   const size = +req.headers.get("content-length")! || 0;
-  if (!size || size > LIMITS.mediaBytes) return err("This file is too big for the fast path.", 413);
+  if (!size || size > MEDIA_BYTES) return err("This file is too big for the fast path.", 413);
   // Check the first bytes before anything reaches storage, then stream the rest through.
   const reader = req.body!.getReader();
   let head = new Uint8Array(0);
