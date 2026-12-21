@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here.
 
+## Unreleased
+
+### Fixed
+- MP4 files longer than a minute came back cut to 60 seconds. They now go through Cloudflare Stream and keep their full length.
+- "Remove audio" and "Max width" were ignored for videos converted by Stream. The page now offers to convert those in the browser.
+
 ## 1.1.0 - 2026-12-17
 
 ### Security

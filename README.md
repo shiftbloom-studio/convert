@@ -30,9 +30,9 @@ browser ──▶ Worker (src/index.ts)
              ├─ POST /api/session ─────────▶ Turnstile ─▶ 20 minute key for images
              ├─ POST /api/image ───────────▶ checks ─▶ Images binding ─▶ response (nothing stored)
              ├─ POST /api/jobs ────────────▶ Turnstile + rate limit + daily quotas, then:
-             │    MP4 ≤ 100 MB   ─ PUT /api/jobs/:id/upload ─▶ R2 in/ ─┐
-             │    other ≤ 200 MB ─ direct upload to Stream ─────────────┤
-             │                                                          ▼
+             │    MP4 ≤ 100 MB, ≤ 1 min ─ PUT /api/jobs/:id/upload ─▶ R2 in/ ─┐
+             │    other ≤ 200 MB ──────── direct upload to Stream ─────────────┤
+             │                                                                 ▼
              │                                           Workflow convert-job
              │                       media:  R2 ─▶ Media binding ─▶ R2 out/
              │                       stream: wait for encode ─▶ MP4/M4A download ─▶ R2 out/ ─▶ delete video
@@ -43,7 +43,7 @@ browser ──▶ Worker (src/index.ts)
 
 Workers serve the HTTP API, the pages, the font proxy and an hourly cleanup cron. A Workflow drives each video job through its steps with retries. R2 holds inputs and results, and a lifecycle rule removes everything after one day. D1 keeps job state and the daily usage counters from `schema.sql`.
 
-Images uses the Images binding. MP4 inputs up to 100 MB take the fast path through Media Transformations. Every other video goes through Stream, and the Stream copy is deleted as soon as the result is in R2. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
+Images uses the Images binding. MP4 inputs up to 100 MB and one minute take the fast path through Media Transformations, which cuts its output at 60 seconds. Still frames take it at any length. Every other video, and any whose length the browser could not read, goes through Stream, and the Stream copy is deleted as soon as the result is in R2. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
 
 ### Abuse and bad files
 
@@ -57,7 +57,7 @@ Images uses the Images binding. MP4 inputs up to 100 MB take the fast path throu
 
 ### Limits
 
-On Cloudflare, images can be up to 20 MB, which is the input limit of the Images binding. Videos can be up to 200 MB and 10 minutes, with MP4 up to 100 MB taking the faster path. In the browser the only limit is the device's memory.
+On Cloudflare, images can be up to 20 MB, which is the input limit of the Images binding. Videos can be up to 200 MB and 10 minutes, with MP4 up to 100 MB and one minute taking the faster path. Resizing a video or removing its audio only works on that path; for other videos the page offers the browser instead. In the browser the only limit is the device's memory.
 
 The per-IP and global daily quotas live in `wrangler.jsonc` under `vars` and keep the bill predictable.
 
