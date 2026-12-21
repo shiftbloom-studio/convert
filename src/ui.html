@@ -328,7 +328,7 @@ const MB = 1024 * 1024;
 const LIM = { image: 20 * MB, video: 200 * MB, mp4: 100 * MB, mp4Seconds: 60, seconds: 600, coverSeconds: 2 * 3600, coverPixels: 50e6, coverSide: 12000, coverMin: 64 };
 const fmtSize = (b) => b >= MB ? (b / MB).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 const ext = (n) => (n.includes(".") ? n.split(".").pop() : "").toLowerCase();
-const isMp4 = (f) => f.type === "video/mp4" || /\.(mp4|m4v)$/i.test(f.name);
+const isMp4 = (f) => f.type === "video/mp4" || (!f.type && /\.(mp4|m4v)$/i.test(f.name)); // same rule as createJob
 const E = (msg, detail) => Object.assign(new Error(msg), { detail });
 // Usage statistics (only when PostHog is on): kinds, extensions, formats and timings, never names, sizes or messages.
 const track = (e, p) => window.sbTrack && window.sbTrack(e, p);
