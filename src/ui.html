@@ -1056,7 +1056,10 @@ async function openImage(it, label) {
   const file = isHeic(it) ? (await cloudImage(it, "jpeg", { ...options(), quality: 95 })).blob : it.file;
   setP(it, 0.8, label);
   // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
-  return createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl)));
+  return createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl).catch((e) => {
+    // ffmpeg ran and gave up on the file, so another try ends the same way.
+    throw /^ffmpeg exit code|^ErrnoError|FS error/.test(e.detail) ? E("This file can't be opened, it may be damaged. Remove it or choose another one.", e.detail) : e;
+  })));
 }
 async function fitImageNow(it, e, limit) {
   const o = options(), pic = await openImage(it, "Fitting in your browser …");
@@ -1070,7 +1073,8 @@ async function fitImageNow(it, e, limit) {
   } finally { pic.close(); }
 }
 // Draws a picture at scale k and saves it under the limit. least is the longest side it may shrink to.
-async function squeeze(pic, e, limit, { quality, k, least }) {
+// With settle, the smallest version comes back when even that is over the limit.
+async function squeeze(pic, e, limit, { quality, k, least, settle }) {
   const type = IMAGE[e], canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
   const draw = async (k, q) => {
     canvas.width = Math.max(1, Math.round(pic.width * k)); canvas.height = Math.max(1, Math.round(pic.height * k));
@@ -1093,6 +1097,7 @@ async function squeeze(pic, e, limit, { quality, k, least }) {
     if (best.blob.size > limit) {
       // Lower the quality down to 60 first, then the width, then use up what is left with quality.
       while ((best = await draw(k, floor)).blob.size > limit) {
+        if (k <= min && settle) return best;
         if (k <= min) throw E(`Even at ${best.w} × ${best.h} px this image takes ${sizeUp(best.blob.size)}. Set a higher limit${e === "png" ? " or pick JPG" : ""}.`);
         k = Math.max(min, k * Math.min(0.9, 0.97 * Math.sqrt(limit / best.blob.size)));
       }
@@ -1128,6 +1133,19 @@ function buildPdf(shots) {
   put(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<</Size ${at.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF\n`);
   return new Blob(parts, { type: "application/pdf" });
 }
+// Splits the bytes between the pages by their full size. A page that can't get down to its share keeps its
+// smallest size and the others make up for it, whatever the order. null when even the smallest pages don't fit.
+function shareBytes(total, full, least) {
+  const fixed = new Set();
+  for (;;) {
+    let left = total, rest = 0;
+    full.forEach((f, i) => { if (fixed.has(i)) left -= least[i]; else rest += f; });
+    if (left < 0) return null;
+    const share = full.map((f, i) => (fixed.has(i) ? least[i] : Math.floor((left * f) / rest)));
+    if (share.every((b, i) => b >= least[i])) return share;
+    share.forEach((b, i) => { if (b < least[i]) fixed.add(i); });
+  }
+}
 let pdfRow = null;
 const makePdf = (rows) => { const run = () => makePdfNow(rows); return (fitq = fitq.then(run, run)); };
 async function makePdfNow(rows) {
@@ -1135,24 +1153,29 @@ async function makePdfNow(rows) {
   if (pdfRow) $(".x", pdfRow.el).click(); // an older PDF would look like the result of this attempt
   const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" };
   track("conversion_started", ev);
-  const shoot = async (it, max) => {
-    now = it;
-    const pic = await openImage(it, "Making the page …");
-    try { return await squeeze(pic, "jpg", max, { quality: o.quality, k: o.width ? o.width / pic.width : PDF_SIDE / Math.max(pic.width, pic.height), least: 1000 }); }
-    finally { pic.close(); }
-  };
   let now = rows[0], shots = [], pdf;
-  const each = async (max) => { for (const [i, it] of rows.entries()) { shots[i] = await shoot(it, max(i)); setP(it, 1, `Page ${i + 1} is ready`); } };
+  const least = []; // bytes of each page at its smallest
+  const each = async (max) => {
+    for (const [i, it] of rows.entries()) {
+      now = it;
+      const pic = await openImage(it, "Making the page …");
+      const opts = { quality: o.quality, k: o.width ? o.width / pic.width : PDF_SIDE / Math.max(pic.width, pic.height), least: 1000 };
+      try {
+        shots[i] = await squeeze(pic, "jpg", max ? max(i) : Infinity, opts);
+        if (!max && limit < Infinity) least[i] = Math.min(shots[i].blob.size, (await squeeze(pic, "jpg", 0, { ...opts, settle: true })).blob.size);
+      } finally { pic.close(); }
+      setP(it, 1, `Page ${i + 1} is ready`);
+    }
+  };
   try {
-    await each(() => Infinity);
+    await each();
     pdf = buildPdf(shots);
     if (pdf.size > limit) {
-      // Second round: every page gives up the same share, and what one page leaves over goes to the rest.
       const full = shots.map((s) => s.blob.size), sum = (a) => a.reduce((x, y) => x + y, 0);
-      let left = limit - (pdf.size - sum(full));
-      await each((i) => { if (i) left -= shots[i - 1].blob.size; return (left * full[i]) / sum(full.slice(i)); }).catch((e) => {
-        throw /^Even at/.test(e.message) ? E(`${rows.length === 1 ? "This page" : `These ${rows.length} pages`} can't get that small and stay readable. Set a higher limit or leave some out.`) : e;
-      });
+      const share = shareBytes(limit - (pdf.size - sum(full)), full, least);
+      if (!share) { now = rows[0]; throw E(`${rows.length === 1 ? "This page" : `These ${rows.length} pages`} can't get that small and stay readable. Set a higher limit or leave some out.`); }
+      let spare = 0; // what a page leaves of its share goes to the next
+      await each((i) => { if (i) spare += share[i - 1] - shots[i - 1].blob.size; return share[i] + spare; });
       pdf = buildPdf(shots);
       if (pdf.size > limit) throw E(`The smallest PDF was ${sizeUp(pdf.size)}. Set a higher limit.`);
     }
