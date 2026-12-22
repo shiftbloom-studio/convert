@@ -685,6 +685,7 @@ const llms = (origin: string, env: Env) => `# convert.
 - Cloudflare: images up to 20 MB, videos up to 200 MB and 10 minutes.
 - Daily allowance per connection: ${env.IMAGE_DAILY_PER_IP} images and ${env.JOB_DAILY_PER_IP} videos on Cloudflare.
 - In the browser: no fixed limit, bounded by the device's memory.
+- With a size limit set, JPG, WebP, PNG and MP4 results are made in the browser and stay under it.
 
 ## Formats
 

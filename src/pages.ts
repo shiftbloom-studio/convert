@@ -29,6 +29,7 @@ export const UPDATED: Record<string, string> = {
   "mp3-to-mp4": "2026-11-26",
   "jpg-to-avif": "2026-11-25",
   "wav-to-mp3": "2026-11-25",
+  "compress-to-size": "2026-12-22",
 };
 
 export const FAQ: [question: string, answer: string][] = [
@@ -182,6 +183,22 @@ export const PAGES: Page[] = [
       "WAV stores sound uncompressed, exactly as the recorder delivers it. That is ideal for editing and archiving, and awkward for sending. MP3 leaves out the parts the ear barely notices and saves a lot of space that way.",
       "convert uses ffmpeg with the LAME encoder at variable bitrate level 2. That averages about 190 kbit/s and is more than enough for speech and music. The whole conversion runs in your browser. The first time, your browser downloads ffmpeg once, about 30 MB, and after that no further downloads are needed.",
       "Because nothing is uploaded, there is no fixed size limit. On a laptop, files up to about 1 GB work well. On a phone it gets tight from a few hundred MB. If the file is going on to editing or mastering, keep the WAV as the original.",
+    ],
+  },
+  {
+    slug: "compress-to-size",
+    link: "Fit a size limit",
+    title: "Compress a photo or video to a set size · convert.",
+    desc: "Type the limit the form gives you, 2 MB for example, and get a photo or video that stays under it. Runs in your browser, nothing is uploaded.",
+    h1: "Get a photo or video under 2\u00a0MB.",
+    lead: "Drop the photo or video here and type the limit next to “Must be under”. convert makes a file that stays below it, right in this tab.",
+    example: { name: "passport-scan.jpg", to: "jpg", a: "6.2 MB", b: "1.9 MB", where: "local" },
+    preset: { kind: "image", target: "jpgl", mode: "local", limitMB: 2 },
+    h2: "What gets smaller",
+    body: [
+      "With a photo, quality goes first. convert looks for the highest setting that stays under your limit and stops at 60, because below that JPG starts to show blocks. If the photo is still too big, it gets narrower. The finished row tells you the pixels and the quality you ended up with. PNG has no quality setting, so there only the width shrinks. For a photo, JPG or WebP keeps far more detail.",
+      "With a video, the length decides. convert divides the limit by the seconds, sets the bitrate from that and scales the picture down when there is too little left for every pixel. A minute fits into 8 MB. Ten minutes don't fit into 1 MB, and convert says so before it starts and names the size it would take.",
+      "1 MB counts as 1,000,000 bytes here. Some forms count 1,048,576, so the file passes either way. Photos and videos stay on your device. The exception is HEIC, which most browsers can't open: Cloudflare turns it into a JPG first, if you allow it, and doesn't keep the photo.",
     ],
   },
 ];
