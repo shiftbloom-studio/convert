@@ -46,7 +46,7 @@ export type Home = { slug: string; title: string; desc: string; h1: string; lead
 /** A format landing page: the start page plus a preset target and its own article. */
 export type Page = Home & {
   link: string;
-  preset: { kind: "image" | "video" | "audio"; target: string; mode: "cloud" | "local" };
+  preset: { kind: "image" | "video" | "audio"; target: string; mode: "cloud" | "local"; limitMB?: number };
   h2: string;
   body: string[];
 };

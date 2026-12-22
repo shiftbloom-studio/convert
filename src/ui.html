@@ -107,6 +107,9 @@ main{max-width:1080px;margin:0 auto;padding:0 clamp(20px,5vw,56px)}
 .field{display:flex;flex-direction:column;gap:6px}
 .field[hidden],.check[hidden]{display:none}
 .field input[type=number]{width:120px}
+.pair{display:flex;gap:6px}
+.field .pair input[type=number]{width:88px}
+.pair select{padding-top:0;padding-bottom:0}
 input,select{font:inherit;color:var(--ink)}
 input[type=number],select{background:var(--paper);border:1px solid var(--line2);border-radius:12px;padding:9px 12px;font:400 14px/1.2 var(--sans);transition:border-color .24s var(--settle)}
 input[type=number]{font-family:var(--mono)}
@@ -258,6 +261,7 @@ __POSTHOG__
       <div class="opts">
         <label class="field" id="f-quality"><span class="label">Quality</span><input type="number" id="quality" min="1" max="100" value="85"></label>
         <label class="field" id="f-width"><span class="label">Max width (px)</span><input type="number" id="width" min="0" max="12000" placeholder="original"></label>
+        <div class="field" id="f-limit"><label class="label" for="limit">Must be under</label><span class="pair"><input type="number" id="limit" min="0" step="any" placeholder="any size"><select id="unit" aria-label="Unit"><option value="1000000">MB</option><option value="1000">KB</option></select></span></div>
         <label class="check" id="f-mute"><input type="checkbox" id="mute"> Remove audio</label>
       </div>
       <div class="actions">
@@ -424,6 +428,26 @@ const LOCAL = {
 const items = [];
 let globalMode = PRESET && PRESET.mode === "local" ? "local" : "cloud";
 document.querySelector(`input[name=mode][value=${globalMode}]`).checked = true;
+if (PRESET && PRESET.limitMB) $("#limit").value = PRESET.limitMB;
+
+// ---- Size limit. 1 MB counts as 1,000,000 bytes here, the smaller of the two common readings, so a
+// result passes either way, and one byte less, because the field says "under". 0 means no limit, NaN means the field holds something that isn't a size.
+const limitOf = () => { const f = $("#limit"); return f.validity.badInput ? NaN : f.value === "" ? 0 : Math.ceil(+f.value * +$("#unit").value) - 1 || NaN; };
+const sizeUp = (b) => b >= 1e6 ? Math.ceil(b / 1e5) / 10 + " MB" : Math.ceil(b / 1000) + " KB";
+const FIT = { image: ["jpg", "webp", "png"], video: ["mp4"], audio: [] };
+const fits = (it, m, t) => FIT[it.kind].includes(outOf(it, m, t));
+const isHeic = (it) => ["heic", "heif"].includes(it.ext);
+// How a video of this length gets under a limit: bitrates in bits per second. need is the smallest limit
+// that still leaves a watchable picture.
+function videoPlan(limit, { seconds, fps = 30, sound = true }) {
+  const spare = 0.97, buffer = Math.min(2, seconds / 6), slack = 1 + buffer / seconds;
+  const index = (fps * 16 + (sound ? 400 : 0)) * 8; // the MP4's own table of frames
+  const need = ((80e3 * slack + (sound ? 32e3 : 0) + index) * seconds) / 8 / spare;
+  const total = (limit * 8 * spare) / seconds - index;
+  const audio = !sound ? 0 : total > 1e6 ? 128e3 : total > 5e5 ? 96e3 : total > 2.5e5 ? 64e3 : 32e3;
+  return { ok: limit >= need, need, audio, buffer, video: Math.min(12e6, (total - audio) / slack) };
+}
+const tooLong = (seconds, need) => { const s = Math.round(seconds); return `${s < 120 ? s + " seconds" : Math.round(s / 60) + " minutes"} of video can't get that small. This one needs about ${sizeUp(need)}.`; };
 
 const kindOf = (f) => {
   const t = f.type || "", e = ext(f.name);
@@ -434,14 +458,15 @@ const kindOf = (f) => {
 };
 const modeOf = (it, m = it.mode || globalMode) => (T[it.kind][m].length ? m : m === "cloud" ? "local" : "cloud");
 // Where a target really runs: the row's place, unless the target only exists in the browser.
-const placeOf = (it, m = modeOf(it), t = it.sel.value) => ((T[it.kind][m].find((o) => o[0] === t) || [])[3]) || m;
+// With a size limit the browser does the fitting; only HEIC has to be opened on Cloudflare first.
+const placeOf = (it, m = modeOf(it), t = it.sel.value) => limitOf() && fits(it, m, t) ? (isHeic(it) ? m : "local") : ((T[it.kind][m].find((o) => o[0] === t) || [])[3]) || m;
 const outOf = (it, m, key) => (T[it.kind][m].find((o) => o[0] === key) || [])[2];
 function defaultTarget(it, m) {
   const list = T[it.kind][m];
   if (PRESET && PRESET.kind === it.kind) {
     const want = outOf({ kind: it.kind }, PRESET.mode, PRESET.target) || PRESET.target;
     const hit = list.find((o) => o[0] === PRESET.target || o[2] === want);
-    if (hit && !(it.ext === want)) return hit[0];
+    if (hit && (PRESET.limitMB || !(it.ext === want))) return hit[0];
   }
   const e = it.ext === "jpeg" ? "jpg" : it.ext;
   const firstOther = list.find((o) => o[2] !== e) || list[0];
@@ -452,8 +477,18 @@ function defaultTarget(it, m) {
 
 // Checks a row against the limits of the place it would be converted in.
 function check(it, m = modeOf(it), t = it.sel.value) {
+  const limit = limitOf();
+  if (Number.isNaN(limit) || limit < 0) return { block: 1, msg: "The size limit has to be a number above 0." };
+  if (limit) {
+    if (!fits(it, m, t)) return { block: 1, msg: it.kind === "audio" ? "The size limit is for photos and videos. Clear it to convert this file." : `The size limit works for ${it.kind === "image" ? "JPG, WebP and PNG" : "MP4"}. Pick ${it.kind === "image" ? "one of those" : "that"} or clear the limit.` };
+    if (it.kind === "video" && it.duration > 0 && it.file.size > limit) {
+      // Whether there is sound shows up only later, so refuse here only what fails even without it.
+      const v = { seconds: it.duration, sound: !options().mute };
+      if (!videoPlan(limit, { ...v, sound: false }).ok) return { block: 1, msg: tooLong(it.duration, videoPlan(limit, v).need) };
+    }
+  }
   m = placeOf(it, m, t);
-  const f = it.file, mb = Math.round(f.size / MB), unreadable = ["heic", "heif", "avif"].includes(it.ext);
+  const f = it.file, mb = Math.round(f.size / MB), unreadable = isHeic(it) || (it.ext === "avif" && !limit);
   if (t === "cover") {
     if (it.duration > LIM.coverSeconds) return { block: 1, msg: `This track is ${Math.round(it.duration / 60)} minutes long. Cover videos stop at 2 hours.` };
     if (!it.cover) return { block: 1, msg: it.coverMsg || "Choose a cover image: JPG, PNG or WebP." };
@@ -473,7 +508,10 @@ function check(it, m = modeOf(it), t = it.sel.value) {
     if (it.kind === "image" && unreadable)
       return f.size <= LIM.image ? { block: 1, msg: `Your browser can't read ${it.ext.toUpperCase()}. Cloudflare can, and it doesn't keep the image.`, fix: "cloud" }
         : { block: 1, msg: `Your browser can't read ${it.ext.toUpperCase()}, and at ${mb} MB it is too big for Cloudflare. Export it as JPG first.` };
+    if (limit && it.ext === "gif") return { msg: "With a size limit only the first frame is kept." };
     if (f.size > LIM.video && matchMedia("(pointer: coarse)").matches) return { msg: "Phones often run out of memory above 200 MB, a computer is safer for this one." };
+    if (it.kind === "video" && ["mp4", "webm", "gif"].includes(outOf(it, modeOf(it), t)) && !(limit && f.size <= limit) && (it.duration > 20 || (!it.duration && f.size > 20 * MB)))
+      return { msg: "Your browser may need several times the length of this video. You can stop it at any time." };
   }
   return null;
 }
@@ -580,12 +618,14 @@ function addFiles(files) {
       <div style="min-width:0"><div class="name"></div><div class="meta"><span class="num"></span><span class="tag"></span><span class="status" role="status"></span></div>
       <div class="track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="fill"></div><div class="dot"></div></div></div>
       <div class="into"><span class="label">Turn it into</span><div class="chips" role="radiogroup"></div><button class="btn ghost small cover" type="button" hidden>Choose cover</button><input type="file" class="coverfile" hidden accept="image/png,image/jpeg,image/webp"><button class="btn ghost small fix" hidden></button></div>
-      <div class="actions"><select aria-label="Target format"></select><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
+      <div class="actions"><select aria-label="Target format"></select><button class="btn ghost small stop" type="button" hidden>Stop</button><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
     $(".name", el).textContent = f.name;
     $(".num", el).textContent = fmtSize(f.size);
     $(".chips", el).setAttribute("aria-label", "Turn " + f.name + " into");
     $(".thumb", el).textContent = ext(f.name).slice(0, 4) || "?";
-    const it = { file: f, kind, ext: ext(f.name), mode: null, state: "idle", el, sel: $("select", el) };
+    const it = { file: f, kind, ext: ext(f.name), mode: null, state: "idle", el, sel: $("select", el), stopBtn: $(".stop", el) };
+    $(".stop", el).setAttribute("aria-label", "Stop converting " + f.name);
+    $(".stop", el).onclick = () => it.stop && it.stop();
     $(".x", el).onclick = () => { if (it.state === "busy") return; el.remove(); items.splice(items.indexOf(it), 1); updateBar(); };
     items.push(it);
     $("#list").append(el);
@@ -662,6 +702,7 @@ function updateBar() {
   const go = $("#go"); go.disabled = !n; go.textContent = n > 1 ? `Convert ${n} files` : n === 1 ? "Convert 1 file" : "Convert";
   $("#f-quality").hidden = !live.some((i) => i.kind === "image");
   $("#f-width").hidden = !live.some((i) => i.kind !== "audio" || i.sel.value === "cover");
+  $("#f-limit").hidden = !limitOf() && !Number.isNaN(limitOf()) && !live.some((i) => i.kind !== "audio");
   $("#f-mute").hidden = !live.some((i) => i.kind === "video");
   $("#all").hidden = items.filter((i) => i.state === "done").length < 2;
   $("#quota").hidden = !$("#quota").textContent || !live.some((i) => placeOf(i) === "cloud");
@@ -720,7 +761,7 @@ if (new URLSearchParams(location.search).has("passes")) {
   fetch("/api/quota", { cache: "no-store" }).then((r) => r.json()).then((q) => { quotaLeft = q; if (q.passes) getPasses(); }).catch(() => {});
 }
 
-const actionsOf = (it) => [it.sel, $(".x", it.el)];
+const actionsOf = (it) => [it.sel, it.stopBtn, $(".x", it.el)];
 function fail(it, e, m) {
   it.state = "error"; it.el.classList.remove("busy"); it.el.classList.add("err"); it.sel.disabled = false;
   setP(it, 1); setStatus(it, e.message || String(e), e.detail || "");
@@ -757,7 +798,11 @@ function xhr(method, url, body, onProgress, headers = {}) {
 }
 
 async function convertImage(it, fmt) {
-  const o = options();
+  const { blob, got } = await cloudImage(it, fmt, options());
+  const name = it.file.name.replace(/\.[^.]+$/, "") + "." + (got === "jpeg" ? "jpg" : got);
+  finish(it, URL.createObjectURL(blob), name, blob.size, got === fmt ? undefined : `Too large for AVIF, so Cloudflare made a ${got === "jpeg" ? "JPG" : got === "webp" ? "WebP" : "PNG"}. A smaller max width can help.`);
+}
+async function cloudImage(it, fmt, o) {
   const q = new URLSearchParams({ format: fmt, quality: o.quality });
   if (o.width) q.set("width", o.width);
   const send = async (fresh, pass) => {
@@ -785,8 +830,7 @@ async function convertImage(it, fmt) {
   if (quotaLeft && !pass) quotaLeft.images = Math.max(0, quotaLeft.images - 1);
   // Cloudflare answers with WebP or JPG when an image is too large to encode as AVIF.
   const got = /^image\/(webp|jpeg|png|avif)$/.exec(x.response.type)?.[1] || fmt;
-  const name = it.file.name.replace(/\.[^.]+$/, "") + "." + (got === "jpeg" ? "jpg" : got);
-  finish(it, URL.createObjectURL(x.response), name, x.response.size, got === fmt ? undefined : `Too large for AVIF, so Cloudflare made a ${got === "jpeg" ? "JPG" : got === "webp" ? "WebP" : "PNG"}. A smaller max width can help.`);
+  return { blob: x.response, got };
 }
 
 // Images ride on a short session: one bot check, then a key that is good for 20 minutes.
@@ -873,40 +917,212 @@ async function convertVideoCloud(it, target) {
 }
 
 let ffw = null, ffq = Promise.resolve();
-function convertLocal(it, target) {
-  const spec = LOCAL[target];
+const outName = (it, e) => it.file.name.replace(/\.[^.]+$/, "") + "." + e;
+async function convertLocal(it, target) {
+  const blob = await ffmpeg(it, target, LOCAL[target]);
+  finish(it, URL.createObjectURL(blob), outName(it, LOCAL[target].ext), blob.size);
+}
+function ffmpeg(it, target, spec, label = "In your browser", onLog) {
   setP(it, 0.01, "Waiting for the browser");
-  const run = () => new Promise((resolve, reject) => {
+  let stopped = false, abort = null;
+  const run = () => stopped ? null : new Promise((resolve, reject) => {
+    abort = reject;
     ffw = ffw || new Worker("/ffworker.js");
-    const outName = "out." + spec.ext;
     ffw.onmessage = ({ data }) => {
       if (data.type === "status") setP(it, 0.02, data.status);
-      else if (data.type === "progress") setP(it, data.progress, "In your browser · " + pct(data.progress));
-      else if (data.type === "done") {
-        const blob = new Blob([data.data], { type: spec.type });
-        finish(it, URL.createObjectURL(blob), it.file.name.replace(/\.[^.]+$/, "") + "." + spec.ext, blob.size); resolve();
-      } else if (data.type === "error") reject(data.error === "noaudio"
+      else if (data.type === "progress") setP(it, data.progress, label + " · " + pct(data.progress));
+      else if (data.type === "log") onLog && onLog(data.message);
+      else if (data.type === "done") resolve(new Blob([data.data], { type: spec.type }));
+      else if (data.type === "error") reject(data.error === "noaudio"
         ? E(target === "cover" ? "This file has no sound ffmpeg can read." : "This video has no sound to save.", data.error)
         : E("Something went wrong. Try again in a moment.", data.error));
     };
     ffw.onerror = (e) => { ffw = null; reject(E("Your browser ran out of memory. Try a smaller file or a lower max width.", e.message)); };
-    ffw.postMessage({ id: 1, file: it.file, extra: spec.extra ? spec.extra(it) : [], args: spec.args(options(), it), outName });
+    ffw.postMessage({ id: 1, file: it.file, extra: spec.extra ? spec.extra(it) : [], args: spec.args(options(), it), outName: "out." + spec.ext });
   });
-  return (ffq = ffq.then(run, run)); // ffmpeg.wasm runs one job at a time
+  ffq = ffq.then(run, run); // ffmpeg.wasm runs one job at a time
+  // ffmpeg can't be interrupted, so stopping a running job ends its worker. A waiting one just never starts.
+  const stop = new Promise((_, reject) => {
+    it.stop = () => {
+      const e = Object.assign(E("Stopped."), { stopped: true });
+      stopped = true;
+      if (abort) { if (ffw) ffw.terminate(); ffw = null; abort(e); }
+      reject(e);
+    };
+  });
+  it.stopBtn.hidden = false;
+  return Promise.race([ffq, stop]).finally(() => { it.stop = null; it.stopBtn.hidden = true; });
+}
+
+// ---- Making a file fit the size limit. A result over the limit is an error, never a download.
+function fitted(it, blob, e, note) {
+  $(".num", it.el).textContent = fmtSize(it.file.size) + " → " + fmtSize(blob.size);
+  finish(it, URL.createObjectURL(blob), outName(it, e), blob.size, note);
+}
+// A JPG, PNG or WebP without its metadata, picture data untouched, or null when that can't be done safely.
+// Every other result comes without location and camera details, so a file that needs no fitting does too.
+async function withoutMetadata(file) {
+  const b = new Uint8Array(await file.arrayBuffer()), v = new DataView(b.buffer), out = [];
+  const str = (at, n) => String.fromCharCode(...b.subarray(at, at + n));
+  const keep = (from, to) => out.push(b.subarray(from, to));
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    keep(0, 2);
+    for (let i = 2; i + 2 <= b.length;) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      if (m === 0xff) { i++; continue; } // fill byte
+      if (m === 0xd9) { keep(i, i + 2); return new Blob(out, { type: "image/jpeg" }); } // whatever follows the picture is dropped
+      if (i + 4 > b.length) return null;
+      let end = i + 2 + v.getUint16(i + 2);
+      if (end > b.length) return null;
+      if (m === 0xda) for (; end < b.length - 1 && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)); end++); // compressed data
+      const app = m >= 0xe0 && m <= 0xef;
+      if (m === 0xe1 && str(i + 4, 6) === "Exif\0\0") {
+        // The rotation lives in here as well. It stays, alone in a new Exif block.
+        const t = i + 10, le = b[t] === 0x49;
+        let turn = 1;
+        if (end - t > 10) {
+          const ifd = t + v.getUint32(t + 4, le), n = ifd + 2 <= end ? v.getUint16(ifd, le) : 0;
+          for (let k = 0, p = ifd + 2; k < n && p + 12 <= end; k++, p += 12) if (v.getUint16(p, le) === 0x112) turn = v.getUint16(p + 8, le);
+        }
+        if (turn > 1 && turn < 9) out.push(new Uint8Array([0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]));
+      } else if (m !== 0xfe && (!app || m === 0xe0 || m === 0xee || (m === 0xe2 && str(i + 4, 11) === "ICC_PROFILE"))) keep(i, end);
+      i = end;
+    }
+    return null;
+  }
+  if (str(0, 8) === "\x89PNG\r\n\x1a\n") {
+    keep(0, 8);
+    for (let i = 8; i + 12 <= b.length;) {
+      const end = i + 12 + v.getUint32(i), name = str(i + 4, 4);
+      if (end > b.length || name === "eXIf") return null; // may hold a rotation
+      if (/^[A-Z]/.test(name) || ["tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "cICP", "sBIT", "pHYs", "acTL", "fcTL", "fdAT"].includes(name)) keep(i, end);
+      if (name === "IEND") return new Blob(out, { type: "image/png" });
+      i = end;
+    }
+    return null;
+  }
+  if (str(0, 4) === "RIFF" && str(8, 4) === "WEBP") {
+    for (let i = 12; i + 8 <= b.length;) {
+      const end = i + 8 + v.getUint32(i + 4, true), next = end + (end & 1), name = str(i, 4);
+      if (end > b.length || name === "EXIF") return null;
+      if (["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"].includes(name)) {
+        if (name === "VP8X") b[i + 8] &= ~4; // the flag for XMP
+        keep(i, Math.min(next, b.length));
+      }
+      i = next;
+    }
+    const head = new Uint8Array(12), size = out.reduce((n, x) => n + x.length, 4);
+    head.set(b.subarray(0, 12)); new DataView(head.buffer).setUint32(4, size, true);
+    return new Blob([head, ...out], { type: "image/webp" });
+  }
+  return null;
+}
+let fitq = Promise.resolve();
+const fitImage = (...a) => { const run = () => fitImageNow(...a); return (fitq = fitq.then(run, run)); }; // one at a time, large photos fill a phone's memory
+async function fitImageNow(it, e, limit) {
+  const o = options(), type = { jpg: "image/jpeg", webp: "image/webp", png: "image/png" }[e];
+  const file = isHeic(it) ? (await cloudImage(it, "jpeg", { ...o, quality: 95 })).blob : it.file;
+  setP(it, 0.8, "Fitting in your browser …");
+  // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
+  const pic = await createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl)));
+  if (it.file.size <= limit && !(o.width && o.width < pic.width)) {
+    const same = await withoutMetadata(it.file);
+    if (same && same.type === type && same.size <= limit) { pic.close(); return fitted(it, same, e, "This already fits. Picture unchanged, only location and camera details removed."); }
+  }
+  const canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
+  const draw = async (k, q) => {
+    canvas.width = Math.max(1, Math.round(pic.width * k)); canvas.height = Math.max(1, Math.round(pic.height * k));
+    const c = canvas.getContext("2d");
+    if (!c) throw E("Your browser ran out of memory. Try a lower max width.");
+    c.imageSmoothingQuality = "high";
+    if (e === "jpg") { c.fillStyle = "#fff"; c.fillRect(0, 0, canvas.width, canvas.height); }
+    c.drawImage(pic, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, type, q / 100));
+    if (!blob) throw E("Your browser ran out of memory. Try a lower max width.");
+    if (blob.type !== type) throw E(`This browser can't save ${e === "webp" ? "WebP" : "this format"}. Pick JPG.`);
+    return { blob, q, size: `${canvas.width} × ${canvas.height} px` };
+  };
+  try {
+    // iPhones draw nothing on a canvas above 16.7 megapixels.
+    const area = matchMedia("(pointer: coarse)").matches ? Math.sqrt(16.7e6 / (pic.width * pic.height)) : 1;
+    let k = Math.min(1, area, o.width ? o.width / pic.width : 1);
+    const least = Math.min(k, 200 / long), floor = Math.min(60, o.quality);
+    let best = await draw(k, o.quality);
+    if (best.blob.size > limit) {
+      // Lower the quality down to 60 first, then the width, then use up what is left with quality.
+      while ((best = await draw(k, floor)).blob.size > limit) {
+        if (k <= least) throw E(`Even at ${best.size} this image takes ${sizeUp(best.blob.size)}. Set a higher limit${e === "png" ? " or pick JPG" : ""}.`);
+        k = Math.max(least, k * Math.min(0.9, 0.97 * Math.sqrt(limit / best.blob.size)));
+      }
+      if (e !== "png") for (let lo = floor, hi = o.quality; hi - lo > 1;) {
+        const q = Math.round((lo + hi) / 2), t = await draw(k, q);
+        if (t.blob.size <= limit) { best = t; lo = q; } else hi = q;
+      }
+    }
+    fitted(it, best.blob, e, `Done. ${best.size}${e === "png" ? "" : " at quality " + best.q}.`);
+  } finally { pic.close(); canvas.width = canvas.height = 0; }
+}
+
+// ffmpeg prints length, size, frame rate and sound of a file while it writes an empty metadata file.
+async function probe(it) {
+  let log = "";
+  await ffmpeg(it, "probe", { ext: "txt", type: "text/plain", args: () => ["-f", "ffmetadata"] }, "Reading the video", (l) => { log += l + "\n"; });
+  const d = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(log), lines = log.split("\n");
+  const video = lines.find((l) => l.includes("Stream #0:") && l.includes("Video:")) || "", v = /, (\d{2,5})x(\d{2,5})(.*)/.exec(video);
+  if (!v) throw E("There is no picture ffmpeg can read in this file.");
+  const seconds = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : it.duration || 0;
+  if (!(seconds > 0)) throw E("This video doesn't say how long it is, so its size can't be planned. Convert it to MP4 without a limit first.");
+  const audio = lines.find((l) => l.includes("Stream #0:") && l.includes("Audio:")) || "";
+  // H.264 with AAC can move into an MP4 as it is.
+  const plain = /Video: h264\b/.test(video) && /yuvj?420p\b/.test(video) && (!audio || /Audio: aac\b/.test(audio));
+  return { seconds, plain, long: Math.max(v[1], v[2]), pixels: v[1] * v[2], rate: +(/([\d.]+) fps/.exec(v[3]) || [])[1] || 0, sound: !!audio };
+}
+async function fitVideo(it, limit) {
+  const o = options(), v = await probe(it);
+  if (it.file.size <= limit && v.plain && !(o.width && o.width < v.long)) {
+    const same = await ffmpeg(it, "mp4l", { ...LOCAL.mp4l, args: () => ["-c", "copy", ...(o.mute ? ["-an"] : []), "-movflags", "+faststart"] });
+    if (same.size <= limit) return fitted(it, same, "mp4", `This already fits. Picture unchanged, only ${o.mute ? "the audio and " : ""}location and device details removed.`);
+  }
+  const src = { seconds: v.seconds, fps: v.rate && v.rate < 31 ? v.rate : 30, sound: v.sound && !o.mute };
+  let aim = limit, blob;
+  for (const label of ["In your browser", "Still too big, second try"]) {
+    const p = videoPlan(aim, src);
+    if (!p.ok) throw E(tooLong(v.seconds, Math.max(p.need, limit * 1.1)));
+    // Fewer pixels once the bitrate can't carry them all.
+    let k = Math.sqrt(p.video / (src.fps * 0.06) / v.pixels);
+    if (k > 0.9) k = 1;
+    const width = o.width ? `min(iw*${k.toFixed(4)},${o.width})` : `iw*${k.toFixed(4)}`;
+    const args = () => ["-vf", (src.fps === v.rate ? "" : "fps=30,") + `scale='trunc(${width}/2)*2':-2`,
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", String(Math.round(p.video)), "-bufsize", String(Math.round(p.video * p.buffer)), "-pix_fmt", "yuv420p",
+      ...(src.sound ? ["-c:a", "aac", "-b:a", String(p.audio), "-ac", p.audio > 32e3 ? "2" : "1", ...(p.audio > 32e3 ? [] : ["-ar", "24000"])] : ["-an"]), "-movflags", "+faststart"];
+    blob = await ffmpeg(it, "mp4l", { ...LOCAL.mp4l, args }, label);
+    if (blob.size <= limit) return fitted(it, blob, "mp4", k < 1 ? `Done. The picture is ${pct(k)} as wide as before, to save space.` : "Done.");
+    aim = limit * (limit / blob.size) * 0.95;
+  }
+  throw E(`The smallest result was ${sizeUp(blob.size)}. Set a higher limit.`);
 }
 
 async function convert(it) {
   if (!canGo(it)) return;
   it.state = "busy"; it.el.classList.remove("err", "blocked"); it.el.classList.add("busy"); it.sel.disabled = true; showFix(it, null); updateBar();
-  const target = it.sel.value, list = modeOf(it), m = placeOf(it, list, target);
+  const target = it.sel.value, list = modeOf(it), m = placeOf(it, list, target), limit = limitOf();
   const ev = { kind: it.kind, from: /^[a-z0-9]{1,5}$/.test(it.ext) ? it.ext : "other", to: target, where: m }, t0 = Date.now();
   track("conversion_started", ev);
   try {
-    if (m === "local") await convertLocal(it, target);
+    if (limit) await (it.kind === "image" ? fitImage(it, outOf(it, list, target), limit) : fitVideo(it, limit));
+    else if (m === "local") await convertLocal(it, target);
     else if (it.kind === "image") await convertImage(it, target);
     else await convertVideoCloud(it, target);
     if (it.state === "done") track("conversion_completed", { ...ev, duration: secs(t0) });
-  } catch (e) { track("conversion_failed", { ...ev, duration: secs(t0), status: e.status || null }); fail(it, e, list); }
+  } catch (e) {
+    if (e.stopped) {
+      it.state = "idle"; it.el.classList.remove("busy"); it.sel.disabled = false;
+      setP(it, 0); refresh(it); $(".chip[aria-checked=true]", it.el).focus();
+      return;
+    }
+    track("conversion_failed", { ...ev, duration: secs(t0), status: e.status || null }); fail(it, e, list);
+  }
 }
 
 $("#go").onclick = async () => {
@@ -924,6 +1140,10 @@ const drop = $("#drop"), input = $("#file");
 drop.onclick = () => input.click();
 drop.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), input.click());
 for (const id of ["#width", "#mute"]) $(id).addEventListener("input", () => items.filter((i) => i.kind).forEach(refresh));
+// A new limit is a new attempt, so rows that failed on the old one start over.
+for (const id of ["#limit", "#unit"]) $(id).addEventListener("input", () => {
+  for (const it of items) if (it.kind) { if (it.state === "error") { it.state = "idle"; setP(it, 0); } refresh(it); }
+});
 input.onchange = () => { addFiles(input.files); input.value = ""; };
 drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");

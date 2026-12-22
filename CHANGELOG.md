@@ -4,6 +4,11 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Added
+- Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason, and a file that already fits only loses its metadata.
+- Conversions in the browser can be stopped, and long videos say beforehand that they take a while.
+- The page `/compress-to-size`.
+
 ### Fixed
 - MP4 files longer than a minute came back cut to 60 seconds. They now go through Cloudflare Stream and keep their full length.
 - "Remove audio" and "Max width" were ignored for videos converted by Stream. The page now offers to convert those in the browser.
