@@ -998,11 +998,12 @@ async function withoutMetadata(file) {
   const keep = (from, to) => out.push(b.subarray(from, to));
   if (b[0] === 0xff && b[1] === 0xd8) {
     keep(0, 2);
-    for (let i = 2; i + 4 <= b.length;) {
+    for (let i = 2; i + 2 <= b.length;) {
       if (b[i] !== 0xff) return null;
       const m = b[i + 1];
       if (m === 0xff) { i++; continue; } // fill byte
       if (m === 0xd9) { keep(i, i + 2); return new Blob(out, { type: "image/jpeg" }); } // whatever follows the picture is dropped
+      if (i + 4 > b.length) return null;
       let end = i + 2 + v.getUint16(i + 2);
       if (end > b.length) return null;
       if (m === 0xda) for (; end < b.length - 1 && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)); end++); // compressed data
