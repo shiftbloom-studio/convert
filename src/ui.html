@@ -263,7 +263,7 @@ __POSTHOG__
       <div class="opts">
         <label class="field" id="f-quality"><span class="label">Quality</span><input type="number" id="quality" min="1" max="100" value="85"></label>
         <label class="field" id="f-width"><span class="label">Max width (px)</span><input type="number" id="width" min="0" max="12000" placeholder="original"></label>
-        <div class="field" id="f-limit"><label class="label" for="limit">Must be under</label><span class="pair"><input type="number" id="limit" min="0" step="any" placeholder="any size"><select id="unit" aria-label="Unit"><option value="1000000">MB</option><option value="1000">KB</option></select></span></div>
+        <div class="field" id="f-limit"><label class="label" for="limit">Must be under</label><span class="pair"><input type="number" id="limit" min="0" step="any" placeholder="none"><select id="unit" aria-label="Unit"><option value="1000000">MB</option><option value="1000">KB</option></select></span></div>
         <label class="check" id="f-mute"><input type="checkbox" id="mute"> Remove audio</label>
       </div>
       <div class="actions">
@@ -1132,6 +1132,7 @@ let pdfRow = null;
 const makePdf = (rows) => { const run = () => makePdfNow(rows); return (fitq = fitq.then(run, run)); };
 async function makePdfNow(rows) {
   const o = options(), limit = limitOf() || Infinity, t0 = Date.now();
+  if (pdfRow) $(".x", pdfRow.el).click(); // an older PDF would look like the result of this attempt
   const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" };
   track("conversion_started", ev);
   const shoot = async (it, max) => {
@@ -1171,7 +1172,6 @@ function rest(rows) {
   rows.forEach(refresh);
 }
 function showPdf(pdf, rows) {
-  if (pdfRow) $(".x", pdfRow.el).click();
   const el = document.createElement("div"), url = URL.createObjectURL(pdf), name = rows.length === 1 ? outName(rows[0], "pdf") : "photos.pdf";
   el.className = "item done";
   el.innerHTML = `<div class="thumb">pdf</div><div style="min-width:0"><div class="name"></div><div class="meta"><span class="num"></span><span class="status" role="status"></span></div></div>
