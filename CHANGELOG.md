@@ -7,6 +7,9 @@ All notable changes to this project are listed here.
 ### Fixed
 - MP4 files longer than a minute came back cut to 60 seconds. They now go through Cloudflare Stream and keep their full length.
 - "Remove audio" and "Max width" were ignored for videos converted by Stream. The page now offers to convert those in the browser.
+- Videos with an odd width or height failed to convert to MP4 in the browser.
+- Transparent areas turned black when an image was converted to JPG in the browser. They are white now.
+- Images too large for AVIF come back from Cloudflare as WebP or JPG. The download now carries the right name and type, and the page says so.
 
 ## 1.1.0 - 2026-12-17
 

@@ -387,6 +387,14 @@ const T = {
   audio: { cloud: [], local: [["mp3", "MP3", "mp3"], ["wav", "WAV", "wav"], ["ogg", "OGG", "ogg"], ["m4al", "M4A", "m4a"], ["cover", "MP4 with a cover", "mp4"]] },
 };
 const scale = (o, h) => (o.width ? ["-vf", `scale='min(${o.width},iw)':${h}`] : []);
+// H.264 with yuv420p only takes even sides, so an odd width or height loses its last pixel.
+const evenScale = (o) => ["-vf", o.width ? `scale='trunc(min(${o.width},iw)/2)*2':-2` : "scale=trunc(iw/2)*2:trunc(ih/2)*2"];
+// JPG has no transparency: put everything but a JPG source on white, otherwise see-through areas turn black.
+const onWhite = (o, it) => {
+  const size = o.width ? `scale='min(${o.width},iw)':-1` : "";
+  if (/^jpe?g$/.test(it.ext)) return size ? ["-vf", size] : [];
+  return ["-vf", (size && size + ",") + "format=rgba,split[bg][img];[bg]lutrgb=r=255:g=255:b=255:a=255[white];[white][img]overlay=format=auto"];
+};
 const LOCAL = {
   webm: { ext: "webm", type: "video/webm", args: (o) => [...scale(o, -2), "-c:v", "libvpx", "-b:v", "1.5M", "-deadline", "realtime", "-cpu-used", "8", ...(o.mute ? ["-an"] : ["-c:a", "libvorbis"])] },
   gif: { ext: "gif", type: "image/gif", args: (o) => ["-vf", `fps=12,scale='min(${o.width || 480},iw)':-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse`, "-loop", "0"] },
@@ -394,10 +402,10 @@ const LOCAL = {
   wav: { ext: "wav", type: "audio/wav", args: () => ["-vn"] },
   ogg: { ext: "ogg", type: "audio/ogg", args: () => ["-vn", "-c:a", "libvorbis", "-q:a", "5"] },
   m4al: { ext: "m4a", type: "audio/mp4", args: () => ["-vn", "-c:a", "aac", "-b:a", "192k"] },
-  mp4l: { ext: "mp4", type: "video/mp4", args: (o) => [...scale(o, -2), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", ...(o.mute ? ["-an"] : ["-c:a", "aac"])] },
+  mp4l: { ext: "mp4", type: "video/mp4", args: (o) => [...evenScale(o), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", ...(o.mute ? ["-an"] : ["-c:a", "aac"])] },
   framel: { ext: "png", type: "image/png", args: (o) => [...scale(o, -1), "-frames:v", "1"] },
   pngl: { ext: "png", type: "image/png", args: (o) => [...scale(o, -1), "-frames:v", "1"] },
-  jpgl: { ext: "jpg", type: "image/jpeg", args: (o) => [...scale(o, -1), "-frames:v", "1", "-q:v", String(Math.max(2, Math.round(31 - o.quality * 0.29)))] },
+  jpgl: { ext: "jpg", type: "image/jpeg", args: (o, it) => [...onWhite(o, it), "-frames:v", "1", "-q:v", String(Math.max(2, Math.round(31 - o.quality * 0.29)))] },
   webpl: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-frames:v", "1", "-c:v", "libwebp", "-quality", String(o.quality)] },
   // Audio plus a still image as a video, for platforms that only take video. One frame per second
   // keeps the encode short; the picture fits inside 1920 px (or the max width) with even sides for H.264.
@@ -775,8 +783,10 @@ async function convertImage(it, fmt) {
   if (passesOn()) showPasses();
   if (x.status !== 200) throw E(j.error || "Something went wrong. Try again in a moment.", j.detail || "HTTP " + x.status);
   if (quotaLeft && !pass) quotaLeft.images = Math.max(0, quotaLeft.images - 1);
-  const name = it.file.name.replace(/\.[^.]+$/, "") + "." + (fmt === "jpeg" ? "jpg" : fmt);
-  finish(it, URL.createObjectURL(x.response), name, x.response.size);
+  // Cloudflare answers with WebP or JPG when an image is too large to encode as AVIF.
+  const got = /^image\/(webp|jpeg|png|avif)$/.exec(x.response.type)?.[1] || fmt;
+  const name = it.file.name.replace(/\.[^.]+$/, "") + "." + (got === "jpeg" ? "jpg" : got);
+  finish(it, URL.createObjectURL(x.response), name, x.response.size, got === fmt ? undefined : `Too large for AVIF, so Cloudflare made a ${got === "jpeg" ? "JPG" : got === "webp" ? "WebP" : "PNG"}. A smaller max width can help.`);
 }
 
 // Images ride on a short session: one bot check, then a key that is good for 20 minutes.

@@ -360,11 +360,13 @@ async function handleImage(req: Request, env: Env, url: URL, ctx: ExecutionConte
     let t = env.IMAGES.input(stream());
     if (width > 0) t = t.transform({ width: Math.min(width, IMAGE_SIDE), fit: "scale-down" });
     const out = await t.output({ format: IMAGE_FORMATS[format], quality, anim: format === "webp" ? undefined : false });
-    const name = "image." + (format === "jpeg" ? "jpg" : format);
     void phCapture(env, ctx, "image_converted", { format, resized: width > 0 });
-    return out.response({
-      headers: { ...FILE_HEADERS, "content-type": IMAGE_FORMATS[format], "content-disposition": `attachment; filename="${name}"` },
-    });
+    const headers = (f: string) => ({ ...FILE_HEADERS, "content-type": IMAGE_FORMATS[f], "content-disposition": `attachment; filename="image.${f === "jpeg" ? "jpg" : f}"` });
+    if (format !== "avif") return out.response({ headers: headers(format) });
+    // Images falls back to WebP or JPEG when a picture is too large to encode as AVIF, so name what came back.
+    const file = await out.response().arrayBuffer();
+    const got = sniffImage(new Uint8Array(file));
+    return new Response(file, { headers: headers(got && IMAGE_FORMATS[got] ? got : format) });
   } catch (e) {
     return err("Something went wrong. Try again in a moment.", 422, e);
   }
@@ -698,7 +700,7 @@ ${PAGES.map((p) => `- [${p.link}](${origin}/${p.slug}): ${p.desc}`).join("\n")}
 
 The API serves the web app. Video jobs need a Cloudflare Turnstile token, so it is not meant for scripts.
 
-- POST ${origin}/api/image?format=webp|avif|png|jpeg&quality=1-100&width=px with the image as the body returns the converted image.
+- POST ${origin}/api/image?format=webp|avif|png|jpeg&quality=1-100&width=px with the image as the body returns the converted image. An image too large for AVIF can come back as WebP or JPEG; the content-type says which.
 - POST ${origin}/api/jobs creates a video job; GET ${origin}/api/jobs/{id} reports progress; GET ${origin}/api/jobs/{id}/download returns the result.
 - GET ${origin}/api/quota returns the remaining daily allowance for the caller.
 `;
