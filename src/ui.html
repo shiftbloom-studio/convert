@@ -988,7 +988,7 @@ async function fitImageNow(it, e, limit) {
 async function probe(it) {
   let log = "";
   await ffmpeg(it, "probe", { ext: "txt", type: "text/plain", args: () => ["-f", "ffmetadata"] }, "Reading the video", (l) => { log += l + "\n"; });
-  const d = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(log), v = /Stream #0:.*Video:.*?, (\d{2,5})x(\d{2,5})(.*)/.exec(log);
+  const d = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(log), v = /, (\d{2,5})x(\d{2,5})(.*)/.exec(log.split("\n").find((l) => l.includes("Stream #0:") && l.includes("Video:")) || "");
   if (!v) throw E("There is no picture ffmpeg can read in this file.");
   const seconds = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : it.duration || 0;
   if (!(seconds > 0)) throw E("This video doesn't say how long it is, so its size can't be planned. Convert it to MP4 without a limit first.");
