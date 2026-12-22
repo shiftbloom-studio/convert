@@ -8,6 +8,7 @@ All notable changes to this project are listed here.
 - Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason, and a file that already fits only loses its metadata.
 - Conversions in the browser can be stopped, and long videos say beforehand that they take a while.
 - The page `/compress-to-size`.
+- Several photos into one PDF, made in the browser, with pages in the order you choose and an optional size limit. The page `/jpg-to-pdf`.
 
 ### Fixed
 - MP4 files longer than a minute came back cut to 60 seconds. They now go through Cloudflare Stream and keep their full length.
