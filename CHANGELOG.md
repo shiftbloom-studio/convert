@@ -5,7 +5,8 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Added
-- Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason.
+- Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason, and a file that already fits only loses its metadata.
+- Conversions in the browser can be stopped, and long videos say beforehand that they take a while.
 - The page `/compress-to-size`.
 
 ### Fixed

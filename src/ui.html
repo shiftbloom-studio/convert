@@ -431,8 +431,8 @@ document.querySelector(`input[name=mode][value=${globalMode}]`).checked = true;
 if (PRESET && PRESET.limitMB) $("#limit").value = PRESET.limitMB;
 
 // ---- Size limit. 1 MB counts as 1,000,000 bytes here, the smaller of the two common readings, so a
-// result passes either way. 0 means no limit, NaN means the field holds something that isn't a size.
-const limitOf = () => { const f = $("#limit"); return f.validity.badInput ? NaN : f.value === "" ? 0 : +f.value > 0 ? +f.value * +$("#unit").value : NaN; };
+// result passes either way, and one byte less, because the field says "under". 0 means no limit, NaN means the field holds something that isn't a size.
+const limitOf = () => { const f = $("#limit"); return f.validity.badInput ? NaN : f.value === "" ? 0 : Math.ceil(+f.value * +$("#unit").value) - 1 || NaN; };
 const sizeUp = (b) => b >= 1e6 ? Math.ceil(b / 1e5) / 10 + " MB" : Math.ceil(b / 1000) + " KB";
 const FIT = { image: ["jpg", "webp", "png"], video: ["mp4"], audio: [] };
 const fits = (it, m, t) => FIT[it.kind].includes(outOf(it, m, t));
@@ -478,10 +478,10 @@ function defaultTarget(it, m) {
 // Checks a row against the limits of the place it would be converted in.
 function check(it, m = modeOf(it), t = it.sel.value) {
   const limit = limitOf();
-  if (Number.isNaN(limit)) return { block: 1, msg: "The size limit has to be a number above 0." };
+  if (Number.isNaN(limit) || limit < 0) return { block: 1, msg: "The size limit has to be a number above 0." };
   if (limit) {
     if (!fits(it, m, t)) return { block: 1, msg: it.kind === "audio" ? "The size limit is for photos and videos. Clear it to convert this file." : `The size limit works for ${it.kind === "image" ? "JPG, WebP and PNG" : "MP4"}. Pick ${it.kind === "image" ? "one of those" : "that"} or clear the limit.` };
-    if (it.kind === "video" && it.duration > 0) {
+    if (it.kind === "video" && it.duration > 0 && it.file.size > limit) {
       // Whether there is sound shows up only later, so refuse here only what fails even without it.
       const v = { seconds: it.duration, sound: !options().mute };
       if (!videoPlan(limit, { ...v, sound: false }).ok) return { block: 1, msg: tooLong(it.duration, videoPlan(limit, v).need) };
@@ -510,6 +510,8 @@ function check(it, m = modeOf(it), t = it.sel.value) {
         : { block: 1, msg: `Your browser can't read ${it.ext.toUpperCase()}, and at ${mb} MB it is too big for Cloudflare. Export it as JPG first.` };
     if (limit && it.ext === "gif") return { msg: "With a size limit only the first frame is kept." };
     if (f.size > LIM.video && matchMedia("(pointer: coarse)").matches) return { msg: "Phones often run out of memory above 200 MB, a computer is safer for this one." };
+    if (it.kind === "video" && ["mp4", "webm", "gif"].includes(outOf(it, modeOf(it), t)) && !(limit && f.size <= limit) && (it.duration > 20 || (!it.duration && f.size > 20 * MB)))
+      return { msg: "Your browser may need several times the length of this video. You can stop it at any time." };
   }
   return null;
 }
@@ -616,12 +618,14 @@ function addFiles(files) {
       <div style="min-width:0"><div class="name"></div><div class="meta"><span class="num"></span><span class="tag"></span><span class="status" role="status"></span></div>
       <div class="track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="fill"></div><div class="dot"></div></div></div>
       <div class="into"><span class="label">Turn it into</span><div class="chips" role="radiogroup"></div><button class="btn ghost small cover" type="button" hidden>Choose cover</button><input type="file" class="coverfile" hidden accept="image/png,image/jpeg,image/webp"><button class="btn ghost small fix" hidden></button></div>
-      <div class="actions"><select aria-label="Target format"></select><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
+      <div class="actions"><select aria-label="Target format"></select><button class="btn ghost small stop" type="button" hidden>Stop</button><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
     $(".name", el).textContent = f.name;
     $(".num", el).textContent = fmtSize(f.size);
     $(".chips", el).setAttribute("aria-label", "Turn " + f.name + " into");
     $(".thumb", el).textContent = ext(f.name).slice(0, 4) || "?";
-    const it = { file: f, kind, ext: ext(f.name), mode: null, state: "idle", el, sel: $("select", el) };
+    const it = { file: f, kind, ext: ext(f.name), mode: null, state: "idle", el, sel: $("select", el), stopBtn: $(".stop", el) };
+    $(".stop", el).setAttribute("aria-label", "Stop converting " + f.name);
+    $(".stop", el).onclick = () => it.stop && it.stop();
     $(".x", el).onclick = () => { if (it.state === "busy") return; el.remove(); items.splice(items.indexOf(it), 1); updateBar(); };
     items.push(it);
     $("#list").append(el);
@@ -757,7 +761,7 @@ if (new URLSearchParams(location.search).has("passes")) {
   fetch("/api/quota", { cache: "no-store" }).then((r) => r.json()).then((q) => { quotaLeft = q; if (q.passes) getPasses(); }).catch(() => {});
 }
 
-const actionsOf = (it) => [it.sel, $(".x", it.el)];
+const actionsOf = (it) => [it.sel, it.stopBtn, $(".x", it.el)];
 function fail(it, e, m) {
   it.state = "error"; it.el.classList.remove("busy"); it.el.classList.add("err"); it.sel.disabled = false;
   setP(it, 1); setStatus(it, e.message || String(e), e.detail || "");
@@ -920,7 +924,9 @@ async function convertLocal(it, target) {
 }
 function ffmpeg(it, target, spec, label = "In your browser", onLog) {
   setP(it, 0.01, "Waiting for the browser");
-  const run = () => new Promise((resolve, reject) => {
+  let stopped = false, abort = null;
+  const run = () => stopped ? null : new Promise((resolve, reject) => {
+    abort = reject;
     ffw = ffw || new Worker("/ffworker.js");
     ffw.onmessage = ({ data }) => {
       if (data.type === "status") setP(it, 0.02, data.status);
@@ -934,13 +940,82 @@ function ffmpeg(it, target, spec, label = "In your browser", onLog) {
     ffw.onerror = (e) => { ffw = null; reject(E("Your browser ran out of memory. Try a smaller file or a lower max width.", e.message)); };
     ffw.postMessage({ id: 1, file: it.file, extra: spec.extra ? spec.extra(it) : [], args: spec.args(options(), it), outName: "out." + spec.ext });
   });
-  return (ffq = ffq.then(run, run)); // ffmpeg.wasm runs one job at a time
+  ffq = ffq.then(run, run); // ffmpeg.wasm runs one job at a time
+  // ffmpeg can't be interrupted, so stopping a running job ends its worker. A waiting one just never starts.
+  const stop = new Promise((_, reject) => {
+    it.stop = () => {
+      const e = Object.assign(E("Stopped."), { stopped: true });
+      stopped = true;
+      if (abort) { if (ffw) ffw.terminate(); ffw = null; abort(e); }
+      reject(e);
+    };
+  });
+  it.stopBtn.hidden = false;
+  return Promise.race([ffq, stop]).finally(() => { it.stop = null; it.stopBtn.hidden = true; });
 }
 
 // ---- Making a file fit the size limit. A result over the limit is an error, never a download.
 function fitted(it, blob, e, note) {
   $(".num", it.el).textContent = fmtSize(it.file.size) + " → " + fmtSize(blob.size);
   finish(it, URL.createObjectURL(blob), outName(it, e), blob.size, note);
+}
+// A JPG, PNG or WebP without its metadata, picture data untouched, or null when that can't be done safely.
+// Every other result comes without location and camera details, so a file that needs no fitting does too.
+async function withoutMetadata(file) {
+  const b = new Uint8Array(await file.arrayBuffer()), v = new DataView(b.buffer), out = [];
+  const str = (at, n) => String.fromCharCode(...b.subarray(at, at + n));
+  const keep = (from, to) => out.push(b.subarray(from, to));
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    keep(0, 2);
+    for (let i = 2; i + 4 <= b.length;) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      if (m === 0xff) { i++; continue; } // fill byte
+      if (m === 0xd9) { keep(i, i + 2); return new Blob(out, { type: "image/jpeg" }); } // whatever follows the picture is dropped
+      let end = i + 2 + v.getUint16(i + 2);
+      if (end > b.length) return null;
+      if (m === 0xda) for (; end < b.length - 1 && !(b[end] === 0xff && b[end + 1] !== 0 && !(b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)); end++); // compressed data
+      const app = m >= 0xe0 && m <= 0xef;
+      if (m === 0xe1 && str(i + 4, 6) === "Exif\0\0") {
+        // The rotation lives in here as well. It stays, alone in a new Exif block.
+        const t = i + 10, le = b[t] === 0x49;
+        let turn = 1;
+        if (end - t > 10) {
+          const ifd = t + v.getUint32(t + 4, le), n = ifd + 2 <= end ? v.getUint16(ifd, le) : 0;
+          for (let k = 0, p = ifd + 2; k < n && p + 12 <= end; k++, p += 12) if (v.getUint16(p, le) === 0x112) turn = v.getUint16(p + 8, le);
+        }
+        if (turn > 1 && turn < 9) out.push(new Uint8Array([0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0, 77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]));
+      } else if (m !== 0xfe && (!app || m === 0xe0 || m === 0xee || (m === 0xe2 && str(i + 4, 11) === "ICC_PROFILE"))) keep(i, end);
+      i = end;
+    }
+    return null;
+  }
+  if (str(0, 8) === "\x89PNG\r\n\x1a\n") {
+    keep(0, 8);
+    for (let i = 8; i + 12 <= b.length;) {
+      const end = i + 12 + v.getUint32(i), name = str(i + 4, 4);
+      if (end > b.length || name === "eXIf") return null; // may hold a rotation
+      if (/^[A-Z]/.test(name) || ["tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "cICP", "sBIT", "pHYs", "acTL", "fcTL", "fdAT"].includes(name)) keep(i, end);
+      if (name === "IEND") return new Blob(out, { type: "image/png" });
+      i = end;
+    }
+    return null;
+  }
+  if (str(0, 4) === "RIFF" && str(8, 4) === "WEBP") {
+    for (let i = 12; i + 8 <= b.length;) {
+      const end = i + 8 + v.getUint32(i + 4, true), next = end + (end & 1), name = str(i, 4);
+      if (end > b.length || name === "EXIF") return null;
+      if (["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"].includes(name)) {
+        if (name === "VP8X") b[i + 8] &= ~4; // the flag for XMP
+        keep(i, Math.min(next, b.length));
+      }
+      i = next;
+    }
+    const head = new Uint8Array(12), size = out.reduce((n, x) => n + x.length, 4);
+    head.set(b.subarray(0, 12)); new DataView(head.buffer).setUint32(4, size, true);
+    return new Blob([head, ...out], { type: "image/webp" });
+  }
+  return null;
 }
 let fitq = Promise.resolve();
 const fitImage = (...a) => { const run = () => fitImageNow(...a); return (fitq = fitq.then(run, run)); }; // one at a time, large photos fill a phone's memory
@@ -950,6 +1025,10 @@ async function fitImageNow(it, e, limit) {
   setP(it, 0.8, "Fitting in your browser …");
   // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
   const pic = await createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl)));
+  if (it.file.size <= limit && !(o.width && o.width < pic.width)) {
+    const same = await withoutMetadata(it.file);
+    if (same && same.type === type && same.size <= limit) { pic.close(); return fitted(it, same, e, "This already fits. Picture unchanged, only location and camera details removed."); }
+  }
   const canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
   const draw = async (k, q) => {
     canvas.width = Math.max(1, Math.round(pic.width * k)); canvas.height = Math.max(1, Math.round(pic.height * k));
@@ -988,14 +1067,22 @@ async function fitImageNow(it, e, limit) {
 async function probe(it) {
   let log = "";
   await ffmpeg(it, "probe", { ext: "txt", type: "text/plain", args: () => ["-f", "ffmetadata"] }, "Reading the video", (l) => { log += l + "\n"; });
-  const d = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(log), v = /, (\d{2,5})x(\d{2,5})(.*)/.exec(log.split("\n").find((l) => l.includes("Stream #0:") && l.includes("Video:")) || "");
+  const d = /Duration: (\d+):(\d+):(\d+\.\d+)/.exec(log), lines = log.split("\n");
+  const video = lines.find((l) => l.includes("Stream #0:") && l.includes("Video:")) || "", v = /, (\d{2,5})x(\d{2,5})(.*)/.exec(video);
   if (!v) throw E("There is no picture ffmpeg can read in this file.");
   const seconds = d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : it.duration || 0;
   if (!(seconds > 0)) throw E("This video doesn't say how long it is, so its size can't be planned. Convert it to MP4 without a limit first.");
-  return { seconds, pixels: v[1] * v[2], rate: +(/([\d.]+) fps/.exec(v[3]) || [])[1] || 0, sound: /Stream #0:.*Audio:/.test(log) };
+  const audio = lines.find((l) => l.includes("Stream #0:") && l.includes("Audio:")) || "";
+  // H.264 with AAC can move into an MP4 as it is.
+  const plain = /Video: h264\b/.test(video) && /yuvj?420p\b/.test(video) && (!audio || /Audio: aac\b/.test(audio));
+  return { seconds, plain, long: Math.max(v[1], v[2]), pixels: v[1] * v[2], rate: +(/([\d.]+) fps/.exec(v[3]) || [])[1] || 0, sound: !!audio };
 }
 async function fitVideo(it, limit) {
   const o = options(), v = await probe(it);
+  if (it.file.size <= limit && v.plain && !(o.width && o.width < v.long)) {
+    const same = await ffmpeg(it, "mp4l", { ...LOCAL.mp4l, args: () => ["-c", "copy", ...(o.mute ? ["-an"] : []), "-movflags", "+faststart"] });
+    if (same.size <= limit) return fitted(it, same, "mp4", `This already fits. Picture unchanged, only ${o.mute ? "the audio and " : ""}location and device details removed.`);
+  }
   const src = { seconds: v.seconds, fps: v.rate && v.rate < 31 ? v.rate : 30, sound: v.sound && !o.mute };
   let aim = limit, blob;
   for (const label of ["In your browser", "Still too big, second try"]) {
@@ -1027,7 +1114,14 @@ async function convert(it) {
     else if (it.kind === "image") await convertImage(it, target);
     else await convertVideoCloud(it, target);
     if (it.state === "done") track("conversion_completed", { ...ev, duration: secs(t0) });
-  } catch (e) { track("conversion_failed", { ...ev, duration: secs(t0), status: e.status || null }); fail(it, e, list); }
+  } catch (e) {
+    if (e.stopped) {
+      it.state = "idle"; it.el.classList.remove("busy"); it.sel.disabled = false;
+      setP(it, 0); refresh(it); $(".chip[aria-checked=true]", it.el).focus();
+      return;
+    }
+    track("conversion_failed", { ...ev, duration: secs(t0), status: e.status || null }); fail(it, e, list);
+  }
 }
 
 $("#go").onclick = async () => {

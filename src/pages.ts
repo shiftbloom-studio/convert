@@ -196,7 +196,7 @@ export const PAGES: Page[] = [
     preset: { kind: "image", target: "jpgl", mode: "local", limitMB: 2 },
     h2: "What gets smaller",
     body: [
-      "With a photo, quality goes first. convert looks for the highest setting that stays under your limit and stops at 60, because below that JPG starts to show blocks. If the photo is still too big, it gets narrower. The finished row tells you the pixels and the quality you ended up with. PNG has no quality setting, so there only the width shrinks. For a photo, JPG or WebP keeps far more detail.",
+      "A file that already fits keeps its picture as it is and only loses location and camera details. With a bigger photo, quality goes first. convert looks for the highest setting that stays under your limit and stops at 60, because below that JPG starts to show blocks. If the photo is still too big, it gets narrower. The finished row tells you the pixels and the quality you ended up with. PNG has no quality setting, so there only the width shrinks. For a photo, JPG or WebP keeps far more detail.",
       "With a video, the length decides. convert divides the limit by the seconds, sets the bitrate from that and scales the picture down when there is too little left for every pixel. A minute fits into 8 MB. Ten minutes don't fit into 1 MB, and convert says so before it starts and names the size it would take.",
       "1 MB counts as 1,000,000 bytes here. Some forms count 1,048,576, so the file passes either way. Photos and videos stay on your device. The exception is HEIC, which most browsers can't open: Cloudflare turns it into a JPG first, if you allow it, and doesn't keep the photo.",
     ],
