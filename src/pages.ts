@@ -19,7 +19,7 @@ export const HOME: Home = {
 /** When the copy of each page last changed, by slug ("" is the start page). Feeds the sitemap's lastmod and the
  * JSON-LD dateModified, so bump the date with every real edit. Pages without an entry use the start page's date. */
 export const UPDATED: Record<string, string> = {
-  "": "2026-11-26",
+  "": "2026-12-22",
   "heic-to-jpg": "2026-11-25",
   "mov-to-mp4": "2026-11-25",
   "webp-to-png": "2026-11-25",
@@ -30,11 +30,12 @@ export const UPDATED: Record<string, string> = {
   "jpg-to-avif": "2026-11-25",
   "wav-to-mp3": "2026-11-25",
   "compress-to-size": "2026-12-22",
+  "jpg-to-pdf": "2026-12-22",
 };
 
 export const FAQ: [question: string, answer: string][] = [
   ["Are my files stored?", "Images are not. Cloudflare converts them and sends them straight back. Videos and their results sit in Cloudflare R2 for at most 24 hours and are then deleted automatically."],
-  ["Which formats never leave my device?", "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser. If you switch to “In your browser” before converting, images and MP4 videos stay on your device as well."],
+  ["Which formats never leave my device?", "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser. PDFs from photos are put together there too, only HEIC photos may need Cloudflare to open them first. If you switch to “In your browser” before converting, images and MP4 videos stay on your device as well."],
   ["How big can a file be?", "On Cloudflare, images can be up to 20 MB and videos up to 200 MB and ten minutes long. In your browser there is no fixed limit, only the memory of your device."],
   ["Do I need an account?", "No. convert sets no cookies and doesn't count visitors. Before each video job, Cloudflare Turnstile checks that a person is clicking."],
   ["What does it cost?", "Nothing. To keep the bill predictable there is a daily allowance of __IMG_DAY__ images and __JOB_DAY__ videos per connection."],
@@ -199,6 +200,22 @@ export const PAGES: Page[] = [
       "A file that already fits keeps its picture as it is and only loses location and camera details. With a bigger photo, quality goes first. convert looks for the highest setting that stays under your limit and stops at 60, because below that JPG starts to show blocks. If the photo is still too big, it gets narrower. The finished row tells you the pixels and the quality you ended up with. PNG has no quality setting, so there only the width shrinks. For a photo, JPG or WebP keeps far more detail.",
       "With a video, the length decides. convert divides the limit by the seconds, sets the bitrate from that and scales the picture down when there is too little left for every pixel. A minute fits into 8 MB. Ten minutes don't fit into 1 MB, and convert says so before it starts and names the size it would take.",
       "1 MB counts as 1,000,000 bytes here. Some forms count 1,048,576, so the file passes either way. Photos and videos stay on your device. The exception is HEIC, which most browsers can't open: Cloudflare turns it into a JPG first, if you allow it, and doesn't keep the photo.",
+    ],
+  },
+  {
+    slug: "jpg-to-pdf",
+    link: "JPG to PDF",
+    title: "Turn photos into one PDF in your browser · convert.",
+    desc: "Photograph a letter page by page and get one PDF in the right order. Made in your browser, the photos aren't uploaded.",
+    h1: "Turn photos into one PDF.",
+    lead: "Photograph every page of the letter and drop the photos here. Each one becomes a page. Put them in order with Up and Down, and set “Must be under” if the form has a size limit.",
+    example: { name: "letter-page-1.jpg", to: "pdf", a: "3.6 MB", b: "1.1 MB", where: "local" },
+    preset: { kind: "image", target: "pdf", mode: "local" },
+    h2: "How the pages are made",
+    body: [
+      "Every photo gets its own A4 page, upright or lying down to match the picture. Photos are scaled to at most 2600 pixels on the longer side, about 220 dpi on A4, which is enough to read and print small text. A photo that was taken with the phone turned comes out the right way up, as long as the phone saved the rotation.",
+      "If the PDF has to stay under a size, type it into “Must be under”. Every page then gives up about the same share. No page goes below 1000 pixels, because small print is hard to read after that. When the limit is too low for the number of pages, you get a message and no file.",
+      "The pages are photos, so text in the PDF can't be selected or searched. Your browser puts the file together itself and nothing is uploaded. HEIC photos are the exception: Safari opens them on its own, other browsers need Cloudflare to turn them into JPG first. The page asks before that happens.",
     ],
   },
 ];

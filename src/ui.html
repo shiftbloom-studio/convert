@@ -148,7 +148,9 @@ input[type=number]:hover,select:hover{border-color:var(--ink45)}
 .into{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:-4px}
 .into .label{margin-right:4px}
 .into .fix{margin-left:auto}
-.into .cover{margin-left:auto}
+.into .cover,.into .order{margin-left:auto}
+.order{display:flex;gap:8px}
+.order[hidden]{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{appearance:none;border:0;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line2);color:var(--ink);font:500 14px/1 var(--sans);padding:10px 15px;border-radius:999px;cursor:pointer;transition:box-shadow .24s var(--settle),background .24s var(--settle),color .24s var(--settle)}
 .chip:hover{box-shadow:inset 0 0 0 1px var(--ink45)}
@@ -296,7 +298,7 @@ __POSTHOG__
         <span class="glabel">03 · your browser</span>
         <h3>Everything else</h3>
         <p>ffmpeg.wasm runs inside this tab. Nothing gets uploaded, which also means your laptop does the work.</p>
-        <ul><li>WebM, GIF, MP3, WAV, OGG, MP4</li><li>as big as your memory allows</li></ul>
+        <ul><li>WebM, GIF, MP3, WAV, OGG, MP4, PDF</li><li>as big as your memory allows</li></ul>
       </div>
     </div>
   </section>
@@ -381,8 +383,8 @@ function scatter(el) {
 // target that always runs in the browser, because Cloudflare can't make it (MP3 for one).
 const T = {
   image: {
-    cloud: [["webp", "WebP", "webp"], ["avif", "AVIF", "avif"], ["png", "PNG", "png"], ["jpeg", "JPG", "jpg"]],
-    local: [["webpl", "WebP", "webp"], ["pngl", "PNG", "png"], ["jpgl", "JPG", "jpg"]],
+    cloud: [["webp", "WebP", "webp"], ["avif", "AVIF", "avif"], ["png", "PNG", "png"], ["jpeg", "JPG", "jpg"], ["pdf", "PDF", "pdf", "local"]],
+    local: [["webpl", "WebP", "webp"], ["pngl", "PNG", "png"], ["jpgl", "JPG", "jpg"], ["pdf", "PDF", "pdf"]],
   },
   video: {
     cloud: [["mp4", "MP4 (H.264)", "mp4"], ["m4a", "M4A audio", "m4a"], ["mp3", "MP3 audio", "mp3", "local"], ["jpg", "Still frame (JPG)", "stilljpg"], ["png", "Still frame (PNG)", "stillpng"]],
@@ -434,9 +436,10 @@ if (PRESET && PRESET.limitMB) $("#limit").value = PRESET.limitMB;
 // result passes either way, and one byte less, because the field says "under". 0 means no limit, NaN means the field holds something that isn't a size.
 const limitOf = () => { const f = $("#limit"); return f.validity.badInput ? NaN : f.value === "" ? 0 : Math.ceil(+f.value * +$("#unit").value) - 1 || NaN; };
 const sizeUp = (b) => b >= 1e6 ? Math.ceil(b / 1e5) / 10 + " MB" : Math.ceil(b / 1000) + " KB";
-const FIT = { image: ["jpg", "webp", "png"], video: ["mp4"], audio: [] };
+const FIT = { image: ["jpg", "webp", "png", "pdf"], video: ["mp4"], audio: [] };
 const fits = (it, m, t) => FIT[it.kind].includes(outOf(it, m, t));
-const isHeic = (it) => ["heic", "heif"].includes(it.ext);
+// A HEIC only this browser can't open. Safari can, and then the thumbnail has already loaded.
+const isHeic = (it) => ["heic", "heif"].includes(it.ext) && !it.opens;
 // How a video of this length gets under a limit: bitrates in bits per second. need is the smallest limit
 // that still leaves a watchable picture.
 function videoPlan(limit, { seconds, fps = 30, sound = true }) {
@@ -458,8 +461,8 @@ const kindOf = (f) => {
 };
 const modeOf = (it, m = it.mode || globalMode) => (T[it.kind][m].length ? m : m === "cloud" ? "local" : "cloud");
 // Where a target really runs: the row's place, unless the target only exists in the browser.
-// With a size limit the browser does the fitting; only HEIC has to be opened on Cloudflare first.
-const placeOf = (it, m = modeOf(it), t = it.sel.value) => limitOf() && fits(it, m, t) ? (isHeic(it) ? m : "local") : ((T[it.kind][m].find((o) => o[0] === t) || [])[3]) || m;
+// With a size limit, and for a PDF, the browser does the work; only HEIC has to be opened on Cloudflare first.
+const placeOf = (it, m = modeOf(it), t = it.sel.value) => t === "pdf" || (limitOf() && fits(it, m, t)) ? (isHeic(it) ? m : "local") : ((T[it.kind][m].find((o) => o[0] === t) || [])[3]) || m;
 const outOf = (it, m, key) => (T[it.kind][m].find((o) => o[0] === key) || [])[2];
 function defaultTarget(it, m) {
   const list = T[it.kind][m];
@@ -468,6 +471,7 @@ function defaultTarget(it, m) {
     const hit = list.find((o) => o[0] === PRESET.target || o[2] === want);
     if (hit && (PRESET.limitMB || !(it.ext === want))) return hit[0];
   }
+  if (it.kind === "image" && pages().some((i) => i !== it)) return "pdf";
   const e = it.ext === "jpeg" ? "jpg" : it.ext;
   const firstOther = list.find((o) => o[2] !== e) || list[0];
   if (it.kind === "image") return (list.find((o) => o[2] === "webp" && e !== "webp") || list.find((o) => o[2] === "png") || firstOther)[0];
@@ -480,7 +484,7 @@ function check(it, m = modeOf(it), t = it.sel.value) {
   const limit = limitOf();
   if (Number.isNaN(limit) || limit < 0) return { block: 1, msg: "The size limit has to be a number above 0." };
   if (limit) {
-    if (!fits(it, m, t)) return { block: 1, msg: it.kind === "audio" ? "The size limit is for photos and videos. Clear it to convert this file." : `The size limit works for ${it.kind === "image" ? "JPG, WebP and PNG" : "MP4"}. Pick ${it.kind === "image" ? "one of those" : "that"} or clear the limit.` };
+    if (!fits(it, m, t)) return { block: 1, msg: it.kind === "audio" ? "The size limit is for photos and videos. Clear it to convert this file." : `The size limit works for ${it.kind === "image" ? "JPG, WebP, PNG and PDF" : "MP4"}. Pick ${it.kind === "image" ? "one of those" : "that"} or clear the limit.` };
     if (it.kind === "video" && it.duration > 0 && it.file.size > limit) {
       // Whether there is sound shows up only later, so refuse here only what fails even without it.
       const v = { seconds: it.duration, sound: !options().mute };
@@ -488,7 +492,7 @@ function check(it, m = modeOf(it), t = it.sel.value) {
     }
   }
   m = placeOf(it, m, t);
-  const f = it.file, mb = Math.round(f.size / MB), unreadable = isHeic(it) || (it.ext === "avif" && !limit);
+  const f = it.file, mb = Math.round(f.size / MB), unreadable = limit || t === "pdf" ? isHeic(it) : ["heic", "heif", "avif"].includes(it.ext);
   if (t === "cover") {
     if (it.duration > LIM.coverSeconds) return { block: 1, msg: `This track is ${Math.round(it.duration / 60)} minutes long. Cover videos stop at 2 hours.` };
     if (!it.cover) return { block: 1, msg: it.coverMsg || "Choose a cover image: JPG, PNG or WebP." };
@@ -515,7 +519,9 @@ function check(it, m = modeOf(it), t = it.sel.value) {
   }
   return null;
 }
-const canGo = (it) => (it.state === "idle" || it.state === "error") && !(check(it) || {}).block;
+// Photos headed for the PDF, in page order. One that can't be opened holds up all of them, so no page goes missing.
+const pages = () => items.filter((i) => i.kind === "image" && i.sel.value === "pdf" && i.state !== "done");
+const canGo = (it) => (it.state === "idle" || it.state === "error") && !(check(it) || {}).block && (it.sel.value !== "pdf" || pages().every((i) => i.state !== "busy" && !(check(i) || {}).block));
 
 // Targets offered for a row. Audio skips its own format (WAV to WAV does nothing useful);
 // images and video keep it, because re-encoding there shrinks or resizes the file.
@@ -553,6 +559,9 @@ function renderChips(it) {
 }
 function pickChip(it, v) {
   if (it.state === "busy" || it.state === "done" || it.sel.value === v) return;
+  // The first photo set to PDF takes along the others, except those with a format of their own.
+  if (v === "pdf" && !pages().length) for (const i of items) if (i !== it && i.kind === "image" && !i.picked && (i.state === "idle" || i.state === "error")) { i.sel.value = v; refresh(i); }
+  it.picked = v !== "pdf";
   it.sel.value = v; it.sel.dispatchEvent(new Event("change"));
 }
 function syncChips(it) {
@@ -577,7 +586,7 @@ function refresh(it) {
 function showFix(it, to) {
   const b = $(".fix", it.el);
   b.hidden = !to;
-  if (to) { b.textContent = to === "local" ? "Convert in your browser" : "Convert on Cloudflare"; b.onclick = () => { it.mode = to; it.state = "idle"; fill(it); refresh(it); if (!(check(it) || {}).block) convert(it); }; }
+  if (to) { b.textContent = to === "local" ? "Convert in your browser" : "Convert on Cloudflare"; b.onclick = () => { it.mode = to; it.state = "idle"; fill(it); refresh(it); if (it.sel.value !== "pdf" && !(check(it) || {}).block) convert(it); }; }
 }
 const setStatus = (it, s, title = "") => { const el = $(".status", it.el); el.textContent = s; el.title = title; };
 const setP = (it, p, status) => {
@@ -617,7 +626,7 @@ function addFiles(files) {
     el.innerHTML = `<div class="thumb"></div>
       <div style="min-width:0"><div class="name"></div><div class="meta"><span class="num"></span><span class="tag"></span><span class="status" role="status"></span></div>
       <div class="track" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="fill"></div><div class="dot"></div></div></div>
-      <div class="into"><span class="label">Turn it into</span><div class="chips" role="radiogroup"></div><button class="btn ghost small cover" type="button" hidden>Choose cover</button><input type="file" class="coverfile" hidden accept="image/png,image/jpeg,image/webp"><button class="btn ghost small fix" hidden></button></div>
+      <div class="into"><span class="label">Turn it into</span><div class="chips" role="radiogroup"></div><button class="btn ghost small cover" type="button" hidden>Choose cover</button><input type="file" class="coverfile" hidden accept="image/png,image/jpeg,image/webp"><span class="order" hidden><button class="btn ghost small up" type="button">Up</button><button class="btn ghost small down" type="button">Down</button></span><button class="btn ghost small fix" hidden></button></div>
       <div class="actions"><select aria-label="Target format"></select><button class="btn ghost small stop" type="button" hidden>Stop</button><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
     $(".name", el).textContent = f.name;
     $(".num", el).textContent = fmtSize(f.size);
@@ -626,6 +635,11 @@ function addFiles(files) {
     const it = { file: f, kind, ext: ext(f.name), mode: null, state: "idle", el, sel: $("select", el), stopBtn: $(".stop", el) };
     $(".stop", el).setAttribute("aria-label", "Stop converting " + f.name);
     $(".stop", el).onclick = () => it.stop && it.stop();
+    for (const [c, d] of [["up", -1], ["down", 1]]) {
+      const b = $("." + c, el);
+      b.setAttribute("aria-label", `Move ${f.name} ${c}`);
+      b.onclick = () => movePage(it, d, b);
+    }
     $(".x", el).onclick = () => { if (it.state === "busy") return; el.remove(); items.splice(items.indexOf(it), 1); updateBar(); };
     items.push(it);
     $("#list").append(el);
@@ -638,7 +652,7 @@ function addFiles(files) {
       const url = blobUrl(f);
       if (url) {
         const img = new Image(); img.src = url; img.alt = "";
-        img.onload = () => $(".thumb", el).replaceChildren(img);
+        img.onload = () => { $(".thumb", el).replaceChildren(img); it.opens = true; if (/^hei[cf]$/.test(it.ext)) refresh(it); };
       }
     }
     it.sel.onchange = () => refresh(it);
@@ -699,7 +713,14 @@ function updateBar() {
   const live = items.filter((i) => i.kind);
   $("#bar").hidden = !items.length;
   const n = items.filter(canGo).length;
-  const go = $("#go"); go.disabled = !n; go.textContent = n > 1 ? `Convert ${n} files` : n === 1 ? "Convert 1 file" : "Convert";
+  const list = pages(), only = n > 0 && items.filter(canGo).every((i) => i.sel.value === "pdf");
+  list.forEach((i, k) => {
+    const text = `Page ${k + 1} of ${list.length}`;
+    if (i.state === "idle" && !check(i) && $(".status", i.el).textContent !== text) setStatus(i, text);
+    $(".up", i.el).disabled = k === 0; $(".down", i.el).disabled = k === list.length - 1;
+  });
+  for (const i of live) if (i.kind === "image") $(".order", i.el).hidden = i.sel.value !== "pdf" || list.length < 2;
+  const go = $("#go"); go.disabled = !n; go.textContent = only ? `Make a PDF with ${n} ${n === 1 ? "page" : "pages"}` : n > 1 ? `Convert ${n} files` : n === 1 ? "Convert 1 file" : "Convert";
   $("#f-quality").hidden = !live.some((i) => i.kind === "image");
   $("#f-width").hidden = !live.some((i) => i.kind !== "audio" || i.sel.value === "cover");
   $("#f-limit").hidden = !limitOf() && !Number.isNaN(limitOf()) && !live.some((i) => i.kind !== "audio");
@@ -707,6 +728,16 @@ function updateBar() {
   $("#all").hidden = items.filter((i) => i.state === "done").length < 2;
   $("#quota").hidden = !$("#quota").textContent || !live.some((i) => placeOf(i) === "cloud");
   document.body.classList.toggle("busy", items.some((i) => i.state === "busy"));
+}
+// Swaps a photo with the next one in the PDF, above or below.
+function movePage(it, d, b) {
+  const list = pages(), other = list[list.indexOf(it) + d];
+  if (!other || it.state === "busy") return;
+  const i = items.indexOf(it), k = items.indexOf(other), next = other.el.nextSibling;
+  items[i] = other; items[k] = it;
+  it.el.replaceWith(other.el); $("#list").insertBefore(it.el, next === it.el ? other.el : next);
+  updateBar();
+  (b.disabled ? $(d < 0 ? ".down" : ".up", it.el) : b).focus();
 }
 let quotaLeft = null;
 async function loadQuota() {
@@ -1019,17 +1050,27 @@ async function withoutMetadata(file) {
 }
 let fitq = Promise.resolve();
 const fitImage = (...a) => { const run = () => fitImageNow(...a); return (fitq = fitq.then(run, run)); }; // one at a time, large photos fill a phone's memory
-async function fitImageNow(it, e, limit) {
-  const o = options(), type = { jpg: "image/jpeg", webp: "image/webp", png: "image/png" }[e];
-  const file = isHeic(it) ? (await cloudImage(it, "jpeg", { ...o, quality: 95 })).blob : it.file;
-  setP(it, 0.8, "Fitting in your browser …");
+const IMAGE = { jpg: "image/jpeg", webp: "image/webp", png: "image/png" };
+async function openImage(it, label) {
+  const file = isHeic(it) ? (await cloudImage(it, "jpeg", { ...options(), quality: 95 })).blob : it.file;
+  setP(it, 0.8, label);
   // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
-  const pic = await createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl)));
+  return createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl)));
+}
+async function fitImageNow(it, e, limit) {
+  const o = options(), pic = await openImage(it, "Fitting in your browser …");
   if (it.file.size <= limit && !(o.width && o.width < pic.width)) {
     const same = await withoutMetadata(it.file);
-    if (same && same.type === type && same.size <= limit) { pic.close(); return fitted(it, same, e, "This already fits. Picture unchanged, only location and camera details removed."); }
+    if (same && same.type === IMAGE[e] && same.size <= limit) { pic.close(); return fitted(it, same, e, "This already fits. Picture unchanged, only location and camera details removed."); }
   }
-  const canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
+  try {
+    const best = await squeeze(pic, e, limit, { quality: o.quality, k: o.width ? o.width / pic.width : 1, least: 200 });
+    fitted(it, best.blob, e, `Done. ${best.w} × ${best.h} px${e === "png" ? "" : " at quality " + best.q}.`);
+  } finally { pic.close(); }
+}
+// Draws a picture at scale k and saves it under the limit. least is the longest side it may shrink to.
+async function squeeze(pic, e, limit, { quality, k, least }) {
+  const type = IMAGE[e], canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
   const draw = async (k, q) => {
     canvas.width = Math.max(1, Math.round(pic.width * k)); canvas.height = Math.max(1, Math.round(pic.height * k));
     const c = canvas.getContext("2d");
@@ -1040,27 +1081,107 @@ async function fitImageNow(it, e, limit) {
     const blob = await new Promise((r) => canvas.toBlob(r, type, q / 100));
     if (!blob) throw E("Your browser ran out of memory. Try a lower max width.");
     if (blob.type !== type) throw E(`This browser can't save ${e === "webp" ? "WebP" : "this format"}. Pick JPG.`);
-    return { blob, q, size: `${canvas.width} × ${canvas.height} px` };
+    return { blob, q, w: canvas.width, h: canvas.height };
   };
   try {
     // iPhones draw nothing on a canvas above 16.7 megapixels.
     const area = matchMedia("(pointer: coarse)").matches ? Math.sqrt(16.7e6 / (pic.width * pic.height)) : 1;
-    let k = Math.min(1, area, o.width ? o.width / pic.width : 1);
-    const least = Math.min(k, 200 / long), floor = Math.min(60, o.quality);
-    let best = await draw(k, o.quality);
+    k = Math.min(1, area, k);
+    const min = Math.min(k, least / long), floor = Math.min(60, quality);
+    let best = await draw(k, quality);
     if (best.blob.size > limit) {
       // Lower the quality down to 60 first, then the width, then use up what is left with quality.
       while ((best = await draw(k, floor)).blob.size > limit) {
-        if (k <= least) throw E(`Even at ${best.size} this image takes ${sizeUp(best.blob.size)}. Set a higher limit${e === "png" ? " or pick JPG" : ""}.`);
-        k = Math.max(least, k * Math.min(0.9, 0.97 * Math.sqrt(limit / best.blob.size)));
+        if (k <= min) throw E(`Even at ${best.w} × ${best.h} px this image takes ${sizeUp(best.blob.size)}. Set a higher limit${e === "png" ? " or pick JPG" : ""}.`);
+        k = Math.max(min, k * Math.min(0.9, 0.97 * Math.sqrt(limit / best.blob.size)));
       }
-      if (e !== "png") for (let lo = floor, hi = o.quality; hi - lo > 1;) {
+      if (e !== "png") for (let lo = floor, hi = quality; hi - lo > 1;) {
         const q = Math.round((lo + hi) / 2), t = await draw(k, q);
         if (t.blob.size <= limit) { best = t; lo = q; } else hi = q;
       }
     }
-    fitted(it, best.blob, e, `Done. ${best.size}${e === "png" ? "" : " at quality " + best.q}.`);
-  } finally { pic.close(); canvas.width = canvas.height = 0; }
+    return best;
+  } finally { canvas.width = canvas.height = 0; }
+}
+
+// ---- Photos to one PDF, a page each. JPG data goes into a PDF as it is, so the file is little more than
+// the pictures plus a table of where each object starts.
+const PDF_SIDE = 2600; // longest side in pixels, about 220 dpi on A4
+function buildPdf(shots) {
+  const parts = [], at = [];
+  let size = 0;
+  const put = (x) => { const b = typeof x === "string" ? new TextEncoder().encode(x) : x; parts.push(b); size += b.size ?? b.length; };
+  const obj = (n, ...body) => { at[n] = size; put(`${n} 0 obj\n`); body.forEach(put); put("\nendobj\n"); };
+  put("%PDF-1.4\n"); put(new Uint8Array([37, 226, 227, 207, 211, 10])); // says: binary file
+  obj(1, "<</Type/Catalog/Pages 2 0 R>>");
+  obj(2, `<</Type/Pages/Count ${shots.length}/Kids[${shots.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}]>>`);
+  shots.forEach(({ blob, w, h }, i) => {
+    const n = 3 + i * 3, [W, H] = w > h ? [841.89, 595.28] : [595.28, 841.89]; // A4, lying down for wide photos
+    const s = Math.min(W / w, H / h), f = (x) => x.toFixed(2);
+    const draw = `q ${f(w * s)} 0 0 ${f(h * s)} ${f((W - w * s) / 2)} ${f((H - h * s) / 2)} cm /P Do Q`;
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</P ${n + 2} 0 R>>>>/Contents ${n + 1} 0 R>>`);
+    obj(n + 1, `<</Length ${draw.length}>>stream\n${draw}\nendstream`);
+    obj(n + 2, `<</Type/XObject/Subtype/Image/Width ${w}/Height ${h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${blob.size}>>stream\n`, blob, "\nendstream");
+  });
+  const start = size;
+  put(`xref\n0 ${at.length}\n0000000000 65535 f \n${at.slice(1).map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<</Size ${at.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+let pdfRow = null;
+const makePdf = (rows) => { const run = () => makePdfNow(rows); return (fitq = fitq.then(run, run)); };
+async function makePdfNow(rows) {
+  const o = options(), limit = limitOf() || Infinity, t0 = Date.now();
+  const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" };
+  track("conversion_started", ev);
+  const shoot = async (it, max) => {
+    now = it;
+    const pic = await openImage(it, "Making the page …");
+    try { return await squeeze(pic, "jpg", max, { quality: o.quality, k: o.width ? o.width / pic.width : PDF_SIDE / Math.max(pic.width, pic.height), least: 1000 }); }
+    finally { pic.close(); }
+  };
+  let now = rows[0], shots = [], pdf;
+  const each = async (max) => { for (const [i, it] of rows.entries()) { shots[i] = await shoot(it, max(i)); setP(it, 1, `Page ${i + 1} is ready`); } };
+  try {
+    await each(() => Infinity);
+    pdf = buildPdf(shots);
+    if (pdf.size > limit) {
+      // Second round: every page gives up the same share, and what one page leaves over goes to the rest.
+      const full = shots.map((s) => s.blob.size), sum = (a) => a.reduce((x, y) => x + y, 0);
+      let left = limit - (pdf.size - sum(full));
+      await each((i) => { if (i) left -= shots[i - 1].blob.size; return (left * full[i]) / sum(full.slice(i)); }).catch((e) => {
+        throw /^Even at/.test(e.message) ? E(`${rows.length === 1 ? "This page" : `These ${rows.length} pages`} can't get that small and stay readable. Set a higher limit or leave some out.`) : e;
+      });
+      pdf = buildPdf(shots);
+      if (pdf.size > limit) throw E(`The smallest PDF was ${sizeUp(pdf.size)}. Set a higher limit.`);
+    }
+    rest(rows);
+    showPdf(pdf, rows);
+    track("conversion_completed", { ...ev, duration: secs(t0) });
+  } catch (e) {
+    rest(rows);
+    if (e.stopped) return;
+    track("conversion_failed", { ...ev, duration: secs(t0), status: e.status || null });
+    fail(now, e, modeOf(now));
+  }
+}
+// The photos stay in the list, so the order can be changed and the PDF made again.
+function rest(rows) {
+  for (const it of rows) { it.state = "idle"; it.el.classList.remove("busy"); it.sel.disabled = false; setP(it, 0); }
+  rows.forEach(refresh);
+}
+function showPdf(pdf, rows) {
+  if (pdfRow) $(".x", pdfRow.el).click();
+  const el = document.createElement("div"), url = URL.createObjectURL(pdf), name = rows.length === 1 ? outName(rows[0], "pdf") : "photos.pdf";
+  el.className = "item done";
+  el.innerHTML = `<div class="thumb">pdf</div><div style="min-width:0"><div class="name"></div><div class="meta"><span class="num"></span><span class="status" role="status"></span></div></div>
+    <div class="actions"><a class="btn primary small dl">Download</a><button class="x" title="Remove" aria-label="Remove">×</button></div>`;
+  $(".name", el).textContent = name; $(".num", el).textContent = fmtSize(pdf.size);
+  const a = $(".dl", el), it = pdfRow = { file: pdf, kind: null, state: "done", el };
+  a.href = url; a.download = name;
+  $(".x", el).onclick = () => { URL.revokeObjectURL(url); el.remove(); items.splice(items.indexOf(it), 1); pdfRow = null; updateBar(); };
+  items.push(it); $("#list").append(el);
+  setStatus(it, `Done. ${rows.length} ${rows.length === 1 ? "page" : "pages"}.`);
+  updateBar(); a.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); scatter(a);
 }
 
 // ffmpeg prints length, size, frame rate and sound of a file while it writes an empty metadata file.
@@ -1125,11 +1246,13 @@ async function convert(it) {
 }
 
 $("#go").onclick = async () => {
-  const todo = items.filter(canGo);
+  const go = items.filter(canGo), sheet = go.filter((i) => i.sel.value === "pdf"), todo = go.filter((i) => i.sel.value !== "pdf");
+  for (const it of sheet) { it.state = "busy"; it.el.classList.remove("err", "blocked"); it.el.classList.add("busy"); it.sel.disabled = true; setP(it, 0.01, "Waiting for its turn"); }
+  if (sheet.length) { updateBar(); makePdf(sheet); }
   const pool = 3; let idx = 0;
   await Promise.all(Array.from({ length: pool }, async () => { while (idx < todo.length) await convert(todo[idx++]); }));
 };
-$("#clear").onclick = () => { for (const it of [...items]) if (it.state !== "busy") { it.el.remove(); items.splice(items.indexOf(it), 1); } updateBar(); };
+$("#clear").onclick = () => { for (const it of [...items]) if (it.state !== "busy") { it.el.remove(); items.splice(items.indexOf(it), 1); if (it === pdfRow) pdfRow = null; } updateBar(); };
 $("#all").onclick = () => items.filter((i) => i.state === "done").forEach((it, i) => setTimeout(() => $(".dl", it.el).click(), i * 400));
 document.querySelectorAll("input[name=mode]").forEach((r) => r.onchange = () => {
   globalMode = r.value;

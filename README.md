@@ -8,7 +8,7 @@ Before converting, people choose where it happens. "On Cloudflare" is faster and
 
 | Input | On Cloudflare | In the browser |
 | --- | --- | --- |
-| Images (PNG, JPG, WebP, AVIF, GIF, HEIC) | PNG, JPG, WebP or AVIF through the Images binding, with quality and maximum width | PNG, JPG or WebP |
+| Images (PNG, JPG, WebP, AVIF, GIF, HEIC) | PNG, JPG, WebP or AVIF through the Images binding, with quality and maximum width | PNG, JPG or WebP, or several photos as one PDF |
 | Video (MP4, MOV, WebM, MKV and more) | MP4 (H.264), M4A audio or a still frame through Media Transformations or Stream | MP4, WebM, GIF, MP3 or a still frame. MP3 is offered in both modes and always runs in the browser, because Cloudflare only extracts M4A |
 | Audio (MP3, WAV, FLAC, OGG and more) | not offered | MP3, WAV, OGG, M4A, or an MP4 that shows a cover image (JPG, PNG or WebP, up to 20 MB and 50 megapixels) for the length of the track |
 
@@ -18,7 +18,8 @@ Before converting, people choose where it happens. "On Cloudflare" is faster and
 - Cloud video jobs for MP4, M4A and still frames, run as durable Workflows with retries and live progress.
 - Local image, video and audio conversion in the browser with ffmpeg.wasm, so those files never leave the device.
 - A size limit ("Must be under"): photos and videos are made to fit in the browser by quality, bitrate and width. A result above the limit is never offered as a download.
-- Ten format pages such as `/heic-to-jpg`, plus a sitemap, `robots.txt` and `llms.txt`.
+- Several photos into one A4 PDF in the browser, with sortable pages.
+- Eleven format pages such as `/heic-to-jpg`, plus a sitemap, `robots.txt` and `llms.txt`.
 - Turnstile, origin checks, file signature checks, per-IP rate limits and daily quotas to keep the free service usable and its costs predictable.
 - No accounts, no analytics and no cookies. Inputs and results are deleted after at most 24 hours.
 
@@ -70,7 +71,7 @@ Set `PASS_ISSUER` to stem's origin and add convert's origin to that stem's `PASS
 
 ### SEO and pages
 
-`src/pages.ts` holds the copy for the start page and ten format pages such as `/heic-to-jpg`. Each page loads the same converter with a preset target and adds its own article, canonical URL, Open Graph tags and JSON-LD. The Worker also serves `/sitemap.xml`, `/robots.txt`, `/llms.txt`, `/og.png` and an HTML 404 page. All URLs are built from the request's origin, so they follow your own domain.
+`src/pages.ts` holds the copy for the start page and eleven format pages such as `/heic-to-jpg`. Each page loads the same converter with a preset target and adds its own article, canonical URL, Open Graph tags and JSON-LD. The Worker also serves `/sitemap.xml`, `/robots.txt`, `/llms.txt`, `/og.png` and an HTML 404 page. All URLs are built from the request's origin, so they follow your own domain.
 
 ## Tech stack
 
