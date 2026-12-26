@@ -2,7 +2,7 @@
 
 ## What this is
 
-`convert`: a free image, video and audio converter at https://convert.shiftbloom.studio. Images and short videos are
+`convert`: a self-hosted image, video and audio converter. Images and short videos are
 converted on Cloudflare (Images binding, Media Transformations, Stream, Workflows) and deleted within 24 hours;
 everything else runs in the browser with ffmpeg.wasm. No accounts, no cookies. MIT licensed (brand assets excluded).
 
