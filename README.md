@@ -2,7 +2,7 @@
 
 convert turns the file you have into the file you need. Images and short videos are handled by Cloudflare Images and Stream and deleted after 24 hours. Everything else runs through ffmpeg.wasm in the browser and never leaves the visitor's machine.
 
-**Live:** [convert.shiftbloom.studio](https://convert.shiftbloom.studio), free and without an account · **License:** MIT
+**License:** MIT · self-hosted on your own Cloudflare account
 
 Before converting, people choose where it happens. "On Cloudflare" is faster and uploads the file. "In your browser" is slower and keeps the file on the device. Each row in the list shows which of the two it will use, and limits are checked before anything is uploaded.
 
@@ -106,7 +106,7 @@ To use your own domain, uncomment `routes` in `wrangler.jsonc`. Rate-limit `name
 
 ### Deploy with Workers Builds
 
-convert.shiftbloom.studio deploys with Workers Builds on every push to `main`, and no API token is stored on GitHub. Connect the repository to the Worker in the Cloudflare dashboard (Settings > Build). Keep the D1 database id out of the repository: let the build command fill it into a deploy config from a build variable, and deploy that config with `npx wrangler deploy --keep-vars`, so the vars you set in the dashboard stay. The build picks up Node 26 from `.node-version`.
+Workers Builds deploys every push to `main`, and no API token is stored on GitHub. Connect the repository to the Worker in the Cloudflare dashboard (Settings > Build). Keep the D1 database id out of the repository: let the build command fill it into a deploy config from a build variable, and deploy that config with `npx wrangler deploy --keep-vars`, so the vars you set in the dashboard stay. The build picks up Node 26 from `.node-version`.
 
 ### Logs in PostHog
 

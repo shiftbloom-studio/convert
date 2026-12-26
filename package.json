@@ -18,7 +18,7 @@
   "bugs": {
     "url": "https://github.com/shiftbloom-studio/convert/issues"
   },
-  "homepage": "https://convert.shiftbloom.studio",
+  "homepage": "https://github.com/shiftbloom-studio/convert#readme",
   "devDependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
     "@cloudflare/workers-types": "^5.20261128.1",
