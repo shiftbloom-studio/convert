@@ -1,14 +1,13 @@
 {
   "name": "convert",
   "version": "1.1.0",
-  "description": "Image, video and audio converter on Cloudflare Workers, Images, Stream, Media Transformations and Workflows, with local ffmpeg.wasm fallback.",
+  "description": "Image, video and audio converter on Cloudflare Workers, Images and Media Transformations, with ffmpeg.wasm in the browser. Stores no files.",
   "scripts": {
     "dev": "wrangler dev --remote",
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json",
     "check": "npm run typecheck && node scripts/check.ts && node --test test/*.test.ts",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "deploy": "wrangler deploy",
-    "db:init": "wrangler d1 execute convert-db --remote --file schema.sql"
+    "deploy": "wrangler deploy"
   },
   "repository": {
     "type": "git",
@@ -18,7 +17,7 @@
   "bugs": {
     "url": "https://github.com/shiftbloom-studio/convert/issues"
   },
-  "homepage": "https://github.com/shiftbloom-studio/convert#readme",
+  "homepage": "https://convert.shiftbloom.studio",
   "devDependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
     "@cloudflare/workers-types": "^5.20261128.1",

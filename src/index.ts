@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import HTML from "./ui.html";
 import { faviconSvg } from "./bloom.ts";
 import FFWORKER from "./ffworker.js.txt";
@@ -11,20 +10,18 @@ import { requestLine } from "./accesslog.ts";
 import { phCapture, phException, phProxy, phScriptTag } from "./posthog.ts";
 import PASSES_JS from "./passes.client.js";
 import { spendPass, unspendPass, passConfig, passIssuer, SpentPasses } from "./passes.ts";
-import { MEDIA_BYTES, pickEngine } from "./engine.ts";
-import type { Env, Home, Job, Page } from "./types.ts";
+import { MEDIA_BYTES, mediaTakes } from "./engine.ts";
+import { Usage } from "./usage.ts";
+import type { Env, Home, Page } from "./types.ts";
 
-export { SpentPasses };
+export { SpentPasses, Usage };
 
 const MB = 1024 * 1024;
-const LIMITS = {
-  imageBytes: 20 * MB, // Images binding input limit
-  maxDurationSeconds: 600,
-};
+const IMAGE_BYTES = 20 * MB; // Images binding input limit
 const IMAGE_PIXELS = 50e6; // decompression bombs: refuse anything larger before decoding it
 const IMAGE_SIDE = 12000;
 const SESSION_TTL = 20 * 60;
-const VIDEO_EXT = /\.(mp4|m4v|mov|qt|webm|mkv|avi|wmv|flv|3gp|3g2|mpe?g|ts|mts|m2ts|ogv|vob)$/i;
+const TICKET_TTL = 10 * 60;
 const IMAGE_FORMATS: Record<string, ImageOutputOptions["format"]> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", avif: "image/avif" };
 type VideoTarget = { mode: "video" | "audio" | "frame"; ext: string; type: string };
 const VIDEO_TARGETS: Record<string, VideoTarget> = {
@@ -89,23 +86,36 @@ function sameOrigin(req: Request, url: URL) {
 async function sessionToken(env: Env, req: Request, exp: number) {
   return exp + "." + (await hmac(env, "session", clientIp(req) + ":" + exp)).slice(0, 32);
 }
+const sameText = (a: string, b: string) => {
+  const x = enc(a), y = enc(b);
+  return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
+};
 async function checkSession(req: Request, env: Env) {
   const t = req.headers.get("x-convert-session") || "";
   const exp = +t.split(".")[0];
   const nowS = now() / 1000;
   if (!(exp > nowS && exp <= nowS + SESSION_TTL + 60)) return false;
-  const want = enc(await sessionToken(env, req, exp));
-  const got = enc(t);
-  return want.byteLength === got.byteLength && crypto.subtle.timingSafeEqual(want, got);
+  return sameText(await sessionToken(env, req, exp), t);
 }
 
-// Daily quota counter in D1. Returns false when over limit.
-async function takeQuota(env: Env, subject: string, limit: number, units = 1) {
-  const row = await env.DB.prepare(
-    "INSERT INTO usage (day, subject, units) VALUES (?1, ?2, ?3) ON CONFLICT(day, subject) DO UPDATE SET units = units + ?3 RETURNING units"
-  ).bind(today(), subject, units).first<{ units: number }>();
-  return row!.units <= limit;
+// A ticket lets one checked video through /api/video. The browser carries it, so nothing about the
+// job is kept here. It is signed, bound to the connection and good for one upload.
+type Ticket = { id: string; exp: number; size: number; target: string; width?: number; mute?: boolean; time?: string };
+const signTicket = async (env: Env, req: Request, body: string) => (await hmac(env, "ticket", clientIp(req) + ":" + body)).slice(0, 32);
+async function sealTicket(env: Env, req: Request, t: Ticket) {
+  const body = btoa(JSON.stringify(t));
+  return body + "." + (await signTicket(env, req, body));
 }
+async function openTicket(req: Request, env: Env): Promise<Ticket | null> {
+  const [body, sig] = (req.headers.get("x-convert-ticket") || "").split(".");
+  if (!body || !sig || !sameText(await signTicket(env, req, body), sig)) return null;
+  const t = JSON.parse(atob(body)) as Ticket;
+  return t.exp > now() / 1000 ? t : null;
+}
+
+// Daily quota counter (src/usage.ts). Returns false when over limit.
+const usage = (env: Env) => env.USAGE.get(env.USAGE.idFromName("usage"));
+const takeQuota = async (env: Env, subject: string, limit: number) => (await usage(env).add(subject)) <= limit;
 
 async function verifyTurnstile(env: Env, token: unknown, req: Request, url: URL) {
   if (typeof token !== "string" || !token || token.length > 2048) return false;
@@ -159,162 +169,6 @@ async function readLimited(body: ReadableStream<Uint8Array> | null, max: number)
 // Results are only ever downloads: never rendered, sniffed or framed by the browser.
 const FILE_HEADERS = { "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'", "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin" };
 
-const safeName = (name: string | null | undefined, ext: string) =>
-  ((name || "file").replace(/\.[^.]+$/, "").replace(/[^\w.\- ]+/g, "_").slice(0, 80) || "file") + "." + ext;
-
-async function updateJob(env: Env, id: string, fields: Partial<Job>) {
-  const keys = Object.keys(fields);
-  const sets = keys.map((k, i) => `${k} = ?${i + 2}`).join(", ");
-  await env.DB.prepare(`UPDATE jobs SET ${sets}, updated_at = ?${keys.length + 2} WHERE id = ?1`)
-    .bind(id, ...keys.map((k) => fields[k as keyof Job]), now())
-    .run();
-}
-
-// Stream an unknown-length body into R2 using multipart upload (parts >= 5 MiB).
-async function putStream(bucket: R2Bucket, key: string, stream: ReadableStream<Uint8Array>, contentType: string, contentDisposition: string) {
-  const upload = await bucket.createMultipartUpload(key, { httpMetadata: { contentType, contentDisposition } });
-  const PART = 10 * MB;
-  const parts: R2UploadedPart[] = [];
-  let buf = new Uint8Array(PART);
-  let len = 0;
-  let size = 0;
-  const flush = async () => {
-    parts.push(await upload.uploadPart(parts.length + 1, buf.slice(0, len)));
-    len = 0;
-  };
-  try {
-    const reader = stream.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      let off = 0;
-      while (off < value.byteLength) {
-        const n = Math.min(PART - len, value.byteLength - off);
-        buf.set(value.subarray(off, off + n), len);
-        len += n;
-        off += n;
-        if (len === PART) await flush();
-      }
-    }
-    if (len > 0 || parts.length === 0) await flush();
-    await upload.complete(parts);
-    return size;
-  } catch (e) {
-    await upload.abort().catch(() => {});
-    throw e;
-  }
-}
-
-// ---------------------------------------------------------------- Workflow
-type JobOptions = { target: string; width?: number; mute?: boolean; time?: string };
-
-export class ConvertJob extends WorkflowEntrypoint<Env, { id: string }> {
-  async run(event: WorkflowEvent<{ id: string }>, step: WorkflowStep) {
-    const { id } = event.payload;
-    const env = this.env;
-    const job = await step.do("load", async () => env.DB.prepare("SELECT * FROM jobs WHERE id = ?1").bind(id).first<Job>());
-    if (!job) return { error: "missing job" };
-    const opts: JobOptions = JSON.parse(job.options || "{}");
-    const target = VIDEO_TARGETS[opts.target];
-    const outName = safeName(job.input_name, target.ext);
-    const disposition = `attachment; filename="${outName}"`;
-
-    try {
-      if (job.engine === "media") {
-        await step.do("transform", { retries: { limit: 2, delay: "5 seconds" }, timeout: "10 minutes" }, async () => {
-          await updateJob(env, id, { status: "processing", progress: 30, step: "Cloudflare is converting" });
-          const obj = await env.FILES.get(`in/${id}`);
-          if (!obj) throw new Error("input file missing");
-          let t: MediaTransformer | MediaTransformationGenerator = env.MEDIA.input(obj.body);
-          if (opts.width) t = (t as MediaTransformer).transform({ width: opts.width, fit: "scale-down" });
-          const out: MediaTransformationOutputOptions = { mode: target.mode };
-          if (target.mode === "frame") {
-            out.format = target.ext as MediaTransformationOutputOptions["format"];
-            out.time = (opts.time || "0s") as MediaTransformationOutputOptions["time"];
-          }
-          if (target.mode === "video" && opts.mute) out.audio = false;
-          const media = await t.output(out).media();
-          const size = await putStream(env.FILES, `out/${id}`, media, target.type, disposition);
-          await updateJob(env, id, { progress: 95, output_size: size });
-        });
-      } else {
-        // Stream engine: wait for encode, generate download, copy to R2, delete from Stream.
-        const video = () => env.STREAM.video(job.stream_uid!);
-        let ready = false;
-        for (let i = 0; i < 180 && !ready; i++) {
-          ready = await step.do(`encode-${i}`, async () => {
-            const d = await video().details();
-            const state = d.status?.state;
-            if (state === "error") throw new Error("Stream: " + (d.status!.errorReasonText || "encoding failed"));
-            if (d.duration! > LIMITS.maxDurationSeconds) throw new Error("too-long: " + d.duration);
-            const pct = Number.parseFloat(d.status?.pctComplete || "0") || 0;
-            await updateJob(env, id, { status: "processing", progress: Math.round(10 + pct * 0.5), step: "Cloudflare is encoding" });
-            return !!d.readyToStream;
-          });
-          if (!ready) await step.sleep(`wait-encode-${i}`, "5 seconds");
-        }
-        if (!ready) throw new Error("timeout: encoding");
-
-        const kind = target.mode === "audio" ? "audio" : "default";
-        await step.do("generate-download", async () => {
-          await video().downloads.generate(kind);
-        });
-        let url: string | null = null;
-        for (let i = 0; i < 120 && !url; i++) {
-          url = await step.do(`download-${i}`, async () => {
-            const d = (await video().downloads.get())[kind];
-            if (d?.status === "error") throw new Error("Stream: download could not be generated");
-            await updateJob(env, id, { progress: Math.round(60 + (d?.percentComplete || 0) * 0.25), step: "Building the file" });
-            return d?.status === "ready" ? d.url! : null;
-          });
-          if (!url) await step.sleep(`wait-download-${i}`, "5 seconds");
-        }
-        if (!url) throw new Error("timeout: download");
-
-        await step.do("copy", { retries: { limit: 3, delay: "10 seconds" }, timeout: "10 minutes" }, async () => {
-          await updateJob(env, id, { progress: 88, step: "Saving the result" });
-          const r = await fetch(url!);
-          if (!r.ok) throw new Error("Stream download failed: " + r.status);
-          const size = await putStream(env.FILES, `out/${id}`, r.body!, target.type, disposition);
-          await updateJob(env, id, { output_size: size });
-        });
-        await step.do("cleanup-stream", async () => {
-          await video().delete().catch(() => {});
-        });
-      }
-
-      await step.do("done", async () => {
-        await env.FILES.delete(`in/${id}`);
-        if (env.POSTHOG_LOGS) console.log({ message: "convert-job done", engine: job.engine, target: opts.target, seconds: Math.round((Date.now() - job.created_at) / 1000) });
-        await phCapture(env, null, "video_job_done", { engine: job.engine, target: opts.target, seconds: Math.round((Date.now() - job.created_at) / 1000) });
-        await updateJob(env, id, {
-          status: "done", progress: 100, step: "Done",
-          output_key: `out/${id}`, output_name: outName, output_type: target.type,
-        });
-      });
-      return { ok: true };
-    } catch (e) {
-      await step.do("fail", async () => {
-        // Stored as "<message for people>\n<raw detail>"; publicJob only returns the first line.
-        const raw = String((e as Error).message || e).slice(0, 300);
-        console.error("convert-job failed", id, raw);
-        const msg = raw.startsWith("too-long")
-          ? "This video is longer than 10 minutes and Cloudflare stops at 10. Pick an in-browser format instead. It's slower but has no time limit."
-          : raw.startsWith("timeout")
-            ? "This is taking longer than it should. Try again in a few minutes, or convert it in your browser."
-            : "Something went wrong. Try again in a moment.";
-        await updateJob(env, id, { status: "error", error: msg + "\n" + raw, step: "Failed" });
-        await env.FILES.delete(`in/${id}`);
-        if (job.stream_uid) await env.STREAM.video(job.stream_uid).delete().catch(() => {});
-        await phCapture(env, null, "video_job_failed", { engine: job.engine, reason: raw.startsWith("too-long") ? "too_long" : raw.startsWith("timeout") ? "timeout" : "error" });
-        await phException(env, null, e, { where: "workflow", engine: job.engine });
-      });
-      return { ok: false };
-    }
-  }
-}
-
 // ---------------------------------------------------------------- HTTP
 async function createSession(req: Request, env: Env, url: URL) {
   if (!sameOrigin(req, url)) return err("This only works from the convert page.", 403);
@@ -336,8 +190,8 @@ async function handleImage(req: Request, env: Env, url: URL, ctx: ExecutionConte
   const format = url.searchParams.get("format")!;
   if (!IMAGE_FORMATS[format]) return err("Unknown target format.");
   const size = +req.headers.get("content-length")! || 0;
-  if (!size || size > LIMITS.imageBytes) return err(`This image is ${(size / MB).toFixed(1)} MB. Cloudflare takes up to 20 MB.`, 413);
-  const bytes = await readLimited(req.body, LIMITS.imageBytes);
+  if (!size || size > IMAGE_BYTES) return err(`This image is ${(size / MB).toFixed(1)} MB. Cloudflare takes up to 20 MB.`, 413);
+  const bytes = await readLimited(req.body, IMAGE_BYTES);
   if (!bytes) return err("This image is over 20 MB. Cloudflare takes up to 20 MB.", 413);
   if (!sniffImage(bytes)) return err("This doesn't look like an image convert can read. Try PNG, JPG, WebP, GIF, AVIF or HEIC.", 415);
   const daily = await takeDaily(req, env, url, "img", +env.IMAGE_DAILY_PER_IP, +env.IMAGE_DAILY_GLOBAL, ip);
@@ -372,74 +226,47 @@ async function handleImage(req: Request, env: Env, url: URL, ctx: ExecutionConte
   }
 }
 
-type JobRequest = { name?: string; size?: number; type?: string; target?: string; duration?: unknown; width?: unknown; mute?: unknown; time?: string; turnstile?: unknown };
+type VideoRequest = { size?: number; type?: string; target?: string; duration?: unknown; width?: unknown; mute?: unknown; time?: string; turnstile?: unknown };
+const VIDEO_MSG = "Cloudflare only takes MP4s of up to a minute and 100 MB. Your browser can convert any video.";
 
-async function createJob(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
+// Everything is checked before the browser uploads a byte: the bot check, the limits and the allowance.
+async function createVideo(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
   if (!sameOrigin(req, url)) return err("This only works from the convert page.", 403);
   const ip = await ipHash(req, env);
   const { success } = await env.JOB_LIMIT.limit({ key: ip });
   if (!success) return err("Too many requests. Wait a minute and try again.", 429);
-  const body = await req.json<JobRequest>().catch(() => ({}) as JobRequest);
-  const { name, size, type, target, duration, width, mute, time, turnstile } = body as JobRequest & { size: number; target: string };
-  if (!VIDEO_TARGETS[target]) return err("Unknown target format.");
-  if (!(size > 0)) return err("The file is missing.");
-  if (!/^video\//.test(type || "") && !VIDEO_EXT.test(name || "")) return err("Cloudflare only takes videos here. Your browser can convert this file.", 415);
+  const { size = 0, type, target = "", duration, width, mute, time, turnstile } = await req.json<VideoRequest>().catch(() => ({}) as VideoRequest);
+  if (!Object.hasOwn(VIDEO_TARGETS, target)) return err("Unknown target format.");
+  if (!mediaTakes({ mp4: type === "video/mp4", size, seconds: Number(duration) || 0, mode: VIDEO_TARGETS[target].mode })) return err(VIDEO_MSG, 413);
   if (!(await verifyTurnstile(env, turnstile, req, url))) return err("The bot check failed. Reload the page and try again.", 403);
-
-  // MOV usually carries HEVC, which only Stream reads reliably, so only short, real MP4 takes the fast path.
-  const isMp4 = /^video\/mp4$/.test(type || "") || (!type && /\.(mp4|m4v)$/i.test(name || ""));
-  const maxWidth = Math.min(+(width as number) || 0, 2000);
-  const pick = pickEngine({ mp4: isMp4, size, seconds: Number(duration) || 0, mode: VIDEO_TARGETS[target].mode, width: maxWidth, mute: !!mute });
-  if ("error" in pick) {
-    if (pick.error === "frame") return err("Cloudflare only takes still frames from MP4s up to 100 MB. Your browser can do it with any video.");
-    if (pick.error === "options") return err("Cloudflare can only resize a video or remove its audio when it's an MP4 of up to a minute and 100 MB. Your browser can do it with any video.");
-    return err(`This video is ${(size / MB).toFixed(1)} MB. Cloudflare takes up to 200 MB.`, 413);
-  }
-  const { engine } = pick;
-
   const daily = await takeDaily(req, env, url, "job", +env.JOB_DAILY_PER_IP, +env.JOB_DAILY_GLOBAL, ip);
   if (daily) return daily;
-
-  const id = crypto.randomUUID();
-  const options = JSON.stringify({ target, width: maxWidth || undefined, mute: !!mute, time: /^\d+(\.\d+)?s$/.test(time || "") ? time : undefined });
-  let upload: { method: string; url: string; field?: string; then?: string };
-  let streamUid: string | null = null;
-  if (engine === "media") {
-    upload = { method: "PUT", url: `/api/jobs/${id}/upload` };
-  } else {
-    const du = await env.STREAM.createDirectUpload({
-      maxDurationSeconds: LIMITS.maxDurationSeconds,
-      meta: { name: "convert-" + id },
-      creator: "convert",
-    });
-    streamUid = du.id;
-    upload = { method: "POST", url: du.uploadURL, field: "file", then: `/api/jobs/${id}/start` };
-  }
-  await env.DB.prepare(
-    "INSERT INTO jobs (id, kind, engine, status, progress, step, input_name, input_key, stream_uid, options, ip_hash, created_at, updated_at) VALUES (?1, 'video', ?2, 'uploading', 0, 'Uploading', ?3, ?4, ?5, ?6, ?7, ?8, ?8)"
-  ).bind(id, engine, String(name || "video").slice(0, 200), `in/${id}`, streamUid, options, ip, now()).run();
-  void phCapture(env, ctx, "video_job_created", { engine, target });
-  return json({ id, engine, upload });
+  void phCapture(env, ctx, "video_job_created", { engine: "media", target });
+  const ticket = await sealTicket(env, req, {
+    id: crypto.randomUUID(),
+    exp: Math.floor(now() / 1000) + TICKET_TTL,
+    size,
+    target,
+    width: Math.min(Math.round(+(width as number)) || 0, 2000) || undefined,
+    mute: !!mute || undefined,
+    time: /^\d+(\.\d+)?s$/.test(time || "") ? time : undefined,
+  });
+  return json({ ticket }, 200, { "cache-control": "no-store" });
 }
 
-async function getJob(env: Env, id: string) {
-  return env.DB.prepare("SELECT * FROM jobs WHERE id = ?1").bind(id).first<Job>();
-}
-
-async function startWorkflow(env: Env, id: string) {
-  await updateJob(env, id, { status: "queued", progress: 5, step: "Queued" });
-  await env.CONVERT_JOB.create({ id, params: { id } });
-}
-
-async function handleUpload(req: Request, env: Env, id: string, url: URL) {
+// The upload streams through Media Transformations and the result streams back in the same request.
+// Neither is written anywhere.
+async function handleVideo(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
   if (!sameOrigin(req, url)) return err("This only works from the convert page.", 403);
-  const job = await getJob(env, id);
-  if (!job || job.engine !== "media" || job.status !== "uploading") return err("Job not found.", 404);
-  if (job.ip_hash !== (await ipHash(req, env))) return err("Job not found.", 404);
+  const t = await openTicket(req, env);
+  if (!t) return err("The upload took too long to start. Try again.", 401);
   const size = +req.headers.get("content-length")! || 0;
-  if (!size || size > MEDIA_BYTES) return err("This file is too big for the fast path.", 413);
-  // Check the first bytes before anything reaches storage, then stream the rest through.
-  const reader = req.body!.getReader();
+  if (!req.body || size !== t.size || size > MEDIA_BYTES) return err("This isn't the file that was checked. Try again.", 413);
+  if (!(await takeQuota(env, "ticket:" + t.id, 1))) return err("This upload was already used. Try again.", 409);
+  const target = VIDEO_TARGETS[t.target];
+
+  // Check the first bytes before Cloudflare sees the video, then stream the rest through.
+  const reader = req.body.getReader();
   let head = new Uint8Array(0);
   while (head.byteLength < 12) {
     const { done, value } = await reader.read();
@@ -451,31 +278,36 @@ async function handleUpload(req: Request, env: Env, id: string, url: URL) {
   }
   if (!isMp4Head(head)) {
     await reader.cancel().catch(() => {});
-    await updateJob(env, id, { status: "error", error: "This file isn't an MP4.\nmagic bytes", step: "Failed" });
     return err("This file isn't an MP4. Pick an in-browser format, or rename it to what it really is.", 415);
   }
   const { readable, writable } = new FixedLengthStream(size);
+  const body = req.body;
   const pump = (async () => {
     const w = writable.getWriter();
     await w.write(head);
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      await w.write(value);
-    }
-    await w.close();
-  })();
-  await Promise.all([env.FILES.put(`in/${id}`, readable, { httpMetadata: { contentType: "video/mp4" } }), pump]);
-  await startWorkflow(env, id);
-  return json({ ok: true });
-}
+    w.releaseLock();
+    reader.releaseLock();
+    await body.pipeTo(writable); // ends both sides when either breaks off
+  })().catch((e) => console.error("video upload broke off", e));
+  ctx.waitUntil(pump);
 
-function publicJob(job: Job) {
-  return {
-    id: job.id, engine: job.engine, status: job.status, progress: job.progress, step: job.step,
-    error: job.error ? job.error.split("\n")[0] : null, outputName: job.output_name, outputSize: job.output_size,
-    download: job.status === "done" ? `/api/jobs/${job.id}/download` : null,
-  };
+  try {
+    let v: MediaTransformer | MediaTransformationGenerator = env.MEDIA.input(readable);
+    if (t.width) v = (v as MediaTransformer).transform({ width: Math.max(10, t.width), fit: "scale-down" });
+    const out: MediaTransformationOutputOptions = { mode: target.mode };
+    if (target.mode === "frame") {
+      out.format = target.ext as MediaTransformationOutputOptions["format"];
+      out.time = (t.time || "0s") as MediaTransformationOutputOptions["time"];
+    }
+    if (target.mode === "video" && t.mute) out.audio = false;
+    const media = await v.output(out).media();
+    void phCapture(env, ctx, "video_job_done", { engine: "media", target: t.target });
+    return new Response(media, { headers: { ...FILE_HEADERS, "content-type": target.type, "content-disposition": `attachment; filename="video.${target.ext}"` } });
+  } catch (e) {
+    void phCapture(env, ctx, "video_job_failed", { engine: "media", reason: "error" });
+    void phException(env, ctx, e, { where: "video", engine: "media" });
+    return err("Cloudflare couldn't convert this video. Your browser may still manage it.", 422, e);
+  }
 }
 
 const csp = (env: Env) => [
@@ -483,7 +315,7 @@ const csp = (env: Env) => [
   "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com blob:",
   "worker-src 'self' blob:",
   // The pass issuer (stem), when passes are on: the page fetches passes from it.
-  `connect-src 'self' https://*.videodelivery.net https://*.cloudflarestream.com${passIssuer(env) ? " " + passIssuer(env) : ""} blob: data:`,
+  `connect-src 'self'${passIssuer(env) ? " " + passIssuer(env) : ""} blob: data:`,
   "img-src 'self' blob: data:",
   "media-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
@@ -549,7 +381,7 @@ async function fontFile(kind: string, path: string) {
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
 const ldJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
 const BY_SLUG = Object.fromEntries(PAGES.map((p) => [p.slug, p]));
-/** Paths reported to PostHog as they are: the converter pages and the legal pages. Job URLs and anything else become /[private]. */
+/** Paths reported to PostHog as they are: the converter pages and the legal pages. Anything else becomes /[private]. */
 const PH_KEEP = new RegExp(`^/(${[...PAGES.map((p) => p.slug), ...Object.keys(LEGAL)].map((s) => s.replace(/[^a-z0-9-]/gi, "")).join("|")})?$`);
 const fill = (tpl: string, map: Record<string, string>) => tpl.replace(/__([A-Z0-9]+)__/g, (m, k) => (k in map ? map[k] : m));
 const updated = (slug: string) => UPDATED[slug] ?? UPDATED[""];
@@ -674,7 +506,7 @@ const robots = (origin: string) =>
 
 const llms = (origin: string, env: Env) => `# convert.
 
-> A free, open source file converter. Images and short videos are converted on Cloudflare (Images, Stream, Media Transformations) and deleted after 24 hours. WebM, GIF and audio are converted by ffmpeg.wasm inside the visitor's browser and never uploaded.
+> A free, open source file converter. Images and short MP4 videos are converted on Cloudflare (Images, Media Transformations) and sent straight back, nothing is stored. Longer videos, WebM, GIF and audio are converted by ffmpeg.wasm inside the visitor's browser and never uploaded.
 
 - No account, no cookies. Licensed MIT.
 - Source and self-hosting guide: ${REPO}
@@ -682,7 +514,7 @@ const llms = (origin: string, env: Env) => `# convert.
 
 ## Limits
 
-- Cloudflare: images up to 20 MB, videos up to 200 MB and 10 minutes.
+- Cloudflare: images up to 20 MB, MP4 videos up to 100 MB and one minute.
 - Daily allowance per connection: ${env.IMAGE_DAILY_PER_IP} images and ${env.JOB_DAILY_PER_IP} videos on Cloudflare.
 - In the browser: no fixed limit, bounded by the device's memory.
 - With a size limit set, JPG, WebP, PNG and MP4 results are made in the browser and stay under it.
@@ -690,8 +522,8 @@ const llms = (origin: string, env: Env) => `# convert.
 ## Formats
 
 - Images on Cloudflare: PNG, JPG, WebP, AVIF, HEIC in; PNG, JPG, WebP, AVIF out.
-- Video on Cloudflare: MP4, MOV, MKV and most other video in; MP4 (H.264), M4A audio or a still frame out.
-- In the browser: MP4, WebM, GIF, MP3, WAV, OGG, M4A and still frames out; PNG, JPG and WebP for images; one PDF from several photos; an MP4 from an audio file and a cover image (JPG, PNG or WebP, up to 20 MB).
+- Video on Cloudflare: MP4 in; MP4 (H.264), M4A audio or a still frame out.
+- In the browser: MP4, MOV, WebM, MKV and most other video in; MP4, WebM, GIF, MP3, WAV, OGG, M4A and still frames out; PNG, JPG and WebP for images; one PDF from several photos; an MP4 from an audio file and a cover image (JPG, PNG or WebP, up to 20 MB).
 
 ## Pages
 
@@ -699,18 +531,18 @@ ${PAGES.map((p) => `- [${p.link}](${origin}/${p.slug}): ${p.desc}`).join("\n")}
 
 ## HTTP API
 
-The API serves the web app. Video jobs need a Cloudflare Turnstile token, so it is not meant for scripts.
+The API serves the web app. Conversions need a Cloudflare Turnstile token, so it is not meant for scripts.
 
 - POST ${origin}/api/image?format=webp|avif|png|jpeg&quality=1-100&width=px with the image as the body returns the converted image. An image too large for AVIF can come back as WebP or JPEG; the content-type says which.
-- POST ${origin}/api/jobs creates a video job; GET ${origin}/api/jobs/{id} reports progress; GET ${origin}/api/jobs/{id}/download returns the result.
+- POST ${origin}/api/videos checks a video job and returns a ticket; PUT ${origin}/api/video with the ticket and the MP4 as the body returns the converted file.
 - GET ${origin}/api/quota returns the remaining daily allowance for the caller.
 `;
 
 async function quota(req: Request, env: Env) {
   const ip = await ipHash(req, env);
-  const { results } = await env.DB.prepare("SELECT subject, units FROM usage WHERE day = ?1 AND subject IN (?2, ?3, 'img:global', 'job:global')")
-    .bind(today(), "img:" + ip, "job:" + ip).all<{ subject: string; units: number }>();
-  const used: Record<string, number> = Object.fromEntries(results.map((r) => [r.subject, r.units]));
+  const subjects = ["img:" + ip, "job:" + ip, "img:global", "job:global"];
+  const units = await usage(env).read(subjects);
+  const used: Record<string, number> = Object.fromEntries(subjects.map((s, i) => [s, units[i]]));
   const left = (kind: string, perIp: string, global: string) => Math.max(0, Math.min(+perIp - (used[kind + ":" + ip] || 0), +global - (used[kind + ":global"] || 0)));
   return json({ images: left("img", env.IMAGE_DAILY_PER_IP, env.IMAGE_DAILY_GLOBAL), videos: left("job", env.JOB_DAILY_PER_IP, env.JOB_DAILY_GLOBAL), passes: !!passIssuer(env) }, 200, { "cache-control": "no-store" });
 }
@@ -754,35 +586,9 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (m === "GET" && p === "/api/health") return json({ ok: true });
   if (m === "POST" && p === "/api/session") return createSession(req, env, url);
   if (m === "POST" && p === "/api/image") return handleImage(req, env, url, ctx);
-  if (m === "POST" && p === "/api/jobs") return createJob(req, env, url, ctx);
+  if (m === "POST" && p === "/api/videos") return createVideo(req, env, url, ctx);
+  if (m === "PUT" && p === "/api/video") return handleVideo(req, env, url, ctx);
 
-  const jm = p.match(/^\/api\/jobs\/([0-9a-f-]{36})(\/(upload|start|download))?$/);
-  if (jm) {
-    const [, id, , action] = jm as unknown as [string, string, string?, string?];
-    if (m === "PUT" && action === "upload") return handleUpload(req, env, id, url);
-    const job = await getJob(env, id);
-    if (!job) return err("Job not found.", 404);
-    if (m === "POST" && action === "start") {
-      if (!sameOrigin(req, url) || job.ip_hash !== (await ipHash(req, env))) return err("Job not found.", 404);
-      if (job.engine !== "stream" || job.status !== "uploading") return err("This job can't be started now.", 409);
-      await startWorkflow(env, id);
-      return json({ ok: true });
-    }
-    if (m === "GET" && !action) return json(publicJob(job), 200, { "cache-control": "no-store" });
-    if (m === "GET" && action === "download") {
-      if (job.status !== "done") return err("Not ready yet.", 409);
-      const obj = await env.FILES.get(job.output_key!);
-      if (!obj) return err("This file has expired. Converted files are deleted after 24 hours.", 410);
-      return new Response(obj.body, {
-        headers: {
-          ...FILE_HEADERS,
-          "content-type": job.output_type || "application/octet-stream",
-          "content-disposition": `attachment; filename="${safeName(job.output_name, (job.output_name || "").split(".").pop() || "bin")}"`,
-          "content-length": String(obj.size),
-        },
-      });
-    }
-  }
   if (p.startsWith("/api/")) return err("Not found.", 404);
   return new Response(NOT_FOUND(url.origin), { status: 404, headers: { ...htmlHeaders(env), "cache-control": "public, max-age=300" } });
 }
@@ -802,23 +608,5 @@ export default {
     }
     if (env.POSTHOG_LOGS) console.log(requestLine(req, res.status, Date.now() - started));
     return res;
-  },
-  // Safety net: remove leftover uploads, Stream copies, results and old rows.
-  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    const t = Date.now();
-    const vids = await env.STREAM.videos.list({ before: new Date(t - 2 * 3600 * 1000).toISOString(), limit: 100 }).catch(() => []);
-    for (const v of vids) if (v.creator === "convert") await env.STREAM.video(v.id).delete().catch(() => {});
-    // Inputs whose job never ran: 2 hours. Results: 23 hours, so none outlives 24 with an hourly cron.
-    for (const [prefix, age] of [["in/", 2 * 3600 * 1000], ["out/", 23 * 3600 * 1000]] as const) {
-      let cursor: string | undefined;
-      do {
-        const list = await env.FILES.list({ prefix, cursor, limit: 500 });
-        const old = list.objects.filter((o) => t - o.uploaded.getTime() > age).map((o) => o.key);
-        if (old.length) await env.FILES.delete(old);
-        cursor = list.truncated ? list.cursor : undefined;
-      } while (cursor);
-    }
-    await env.DB.prepare("DELETE FROM jobs WHERE created_at < ?1").bind(t - 2 * 86400 * 1000).run();
-    await env.DB.prepare("DELETE FROM usage WHERE day < ?1").bind(new Date(t - 7 * 86400 * 1000).toISOString().slice(0, 10)).run();
   },
 };

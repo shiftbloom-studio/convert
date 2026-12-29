@@ -3,14 +3,13 @@
 // Bindings, variables and secrets of the Worker (see wrangler.jsonc).
 
 import type { PostHogEnv } from "./posthog.ts";
+import type { Usage } from "./usage.ts";
 
 export interface Env extends PostHogEnv {
-  FILES: R2Bucket;
-  DB: D1Database;
   IMAGES: ImagesBinding;
   MEDIA: MediaBinding;
-  STREAM: StreamBinding;
-  CONVERT_JOB: Workflow<{ id: string }>;
+  /** Daily counters, one object (src/usage.ts). */
+  USAGE: DurableObjectNamespace<Usage>;
   SPENT: DurableObjectNamespace;
   /** Optional service binding to a stem Worker on the same account. */
   STEM?: Fetcher;
@@ -49,26 +48,4 @@ export type Page = Home & {
   preset: { kind: "image" | "video" | "audio"; target: string; mode: "cloud" | "local"; limitMB?: number };
   h2: string;
   body: string[];
-};
-
-/** A row of the jobs table (schema.sql). */
-export type Job = {
-  id: string;
-  kind: string;
-  engine: "media" | "stream";
-  status: string;
-  progress: number;
-  step: string | null;
-  input_name: string | null;
-  input_key: string | null;
-  output_key: string | null;
-  output_name: string | null;
-  output_type: string | null;
-  output_size: number | null;
-  stream_uid: string | null;
-  options: string | null;
-  error: string | null;
-  ip_hash: string;
-  created_at: number;
-  updated_at: number;
 };

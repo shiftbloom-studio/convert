@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 shiftbloom studio and contributors
 // One cleaned log line per request, written when the Worker's logs are exported (POSTHOG_LOGS set).
-// Cloudflare's own invocation logs carry the full URL, and a job's URL is the link to its result,
-// so the export turns them off ("invocation_logs": false) and relies on this line instead:
-// job ids and other long tokens are masked, the query string is cut to a few known settings,
+// Cloudflare's own invocation logs carry the full URL and every header, so the export turns them off
+// ("invocation_logs": false) and relies on this line instead: ids and other long tokens are masked, the query string is cut to a few known settings,
 // and only harmless headers are kept.
 
 const QUERY = ["format", "quality", "width"];

@@ -10,22 +10,22 @@ export const REPO = "https://github.com/shiftbloom-studio/convert";
 export const HOME: Home = {
   slug: "",
   title: "Free file converter for images, video and audio · convert.",
-  desc: "Turn HEIC photos into JPGs and MOV clips into MP4s. Images and video go through Cloudflare and are deleted after 24 hours. Everything else is converted inside your browser and never uploaded.",
+  desc: "Turn HEIC photos into JPGs and MOV clips into MP4s. Files are converted on the way through Cloudflare or inside your browser. Nothing is stored.",
   h1: "Your phone shot it in HEIC. The form wants a JPG.",
-  lead: "Drop the file here and pick a format. Images up to 20 MB and videos up to 200 MB are converted on Cloudflare and deleted after a day. GIFs, WebM and audio are made by ffmpeg inside this tab, so those files never get uploaded.",
+  lead: "Drop the file here and pick a format. Images and short MP4s are converted on Cloudflare and come straight back, without being stored anywhere. Everything else is made by ffmpeg inside this tab and never gets uploaded.",
   example: { name: "IMG_2041.HEIC", to: "jpg", a: "3.1 MB", b: "840 KB", where: "cloud" },
 };
 
 /** When the copy of each page last changed, by slug ("" is the start page). Feeds the sitemap's lastmod and the
  * JSON-LD dateModified, so bump the date with every real edit. Pages without an entry use the start page's date. */
 export const UPDATED: Record<string, string> = {
-  "": "2026-12-22",
+  "": "2026-12-29",
   "heic-to-jpg": "2026-11-25",
-  "mov-to-mp4": "2026-11-25",
+  "mov-to-mp4": "2026-12-29",
   "webp-to-png": "2026-11-25",
   "png-to-webp": "2026-11-25",
   "video-to-gif": "2026-11-25",
-  "mp4-to-mp3": "2026-11-25",
+  "mp4-to-mp3": "2026-12-29",
   "mp3-to-mp4": "2026-11-26",
   "jpg-to-avif": "2026-11-25",
   "wav-to-mp3": "2026-11-25",
@@ -34,10 +34,10 @@ export const UPDATED: Record<string, string> = {
 };
 
 export const FAQ: [question: string, answer: string][] = [
-  ["Are my files stored?", "Images are not. Cloudflare converts them and sends them straight back. Videos and their results sit in Cloudflare R2 for at most 24 hours and are then deleted automatically."],
-  ["Which formats never leave my device?", "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser. PDFs from photos are put together there too, only HEIC photos may need Cloudflare to open them first. If you switch to “In your browser” before converting, images and MP4 videos stay on your device as well."],
-  ["How big can a file be?", "On Cloudflare, images can be up to 20 MB and videos up to 200 MB and ten minutes long. In your browser there is no fixed limit, only the memory of your device."],
-  ["Do I need an account?", "No. convert sets no cookies and doesn't count visitors. Before each video job, Cloudflare Turnstile checks that a person is clicking."],
+  ["Are my files stored?", "No. What Cloudflare converts goes up, is converted and comes back in one go, and no copy is kept. Everything else never leaves your browser. Save the result before you close the tab, because we can't send it to you again."],
+  ["Which formats never leave my device?", "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser, and so is every video that isn't an MP4 of up to a minute and 100 MB. PDFs from photos are put together there too, only HEIC photos may need Cloudflare to open them first. If you switch to “In your browser” before converting, images and short MP4s stay on your device as well."],
+  ["How big can a file be?", "On Cloudflare, images can be up to 20 MB and MP4 videos up to 100 MB and one minute long. In your browser there is no fixed limit, only the memory of your device."],
+  ["Do I need an account?", "No. convert sets no cookies and doesn't know who you are. Before Cloudflare converts something, its Turnstile check makes sure that a person is clicking."],
   ["What does it cost?", "Nothing. To keep the bill predictable there is a daily allowance of __IMG_DAY__ images and __JOB_DAY__ videos per connection."],
 ];
 
@@ -62,16 +62,16 @@ export const PAGES: Page[] = [
     slug: "mov-to-mp4",
     link: "MOV to MP4",
     title: "Convert MOV to MP4 for free · convert.",
-    desc: "Turn iPhone and camera videos from MOV into MP4 with H.264. Up to 200 MB and ten minutes on Cloudflare, larger files right in your browser.",
+    desc: "Turn iPhone and camera videos from MOV into MP4 with H.264. Runs in your browser with ffmpeg, the video is never uploaded.",
     h1: "Convert MOV to MP4.",
     lead: "MOV files come from iPhones and cameras and don't play everywhere. As an MP4 with H.264 the same video runs on nearly every device and in every messenger.",
-    example: { name: "IMG_3318.MOV", to: "mp4", a: "84 MB", b: "31 MB", where: "cloud" },
-    preset: { kind: "video", target: "mp4", mode: "cloud" },
+    example: { name: "IMG_3318.MOV", to: "mp4", a: "84 MB", b: "31 MB", where: "local" },
+    preset: { kind: "video", target: "mp4l", mode: "local" },
     h2: "What happens to the video",
     body: [
-      "MOV is a container made by Apple. On an iPhone it usually holds HEVC, a codec that many Windows PCs and older smart TVs can't play. convert uploads the video to Cloudflare Stream, where it is encoded again as H.264 with AAC sound. That combination plays practically anywhere.",
-      "As soon as the MP4 is ready we copy it into Cloudflare R2 and delete the video from Stream. Your download stays available for 24 hours and is removed automatically after that. You don't need an account. Before the upload, Cloudflare Turnstile only checks briefly that a person is clicking.",
-      "On Cloudflare, videos can be up to 200 MB and ten minutes long. For longer or larger recordings, switch to “In your browser” above. ffmpeg then runs on your own device and nothing is uploaded. It takes longer than the cloud, depending on your computer several times the length of the video.",
+      "MOV is a container made by Apple. On an iPhone it usually holds HEVC, a codec that many Windows PCs and older smart TVs can't play. convert encodes the video again as H.264 with AAC sound. That combination plays practically anywhere.",
+      "ffmpeg does this inside your browser, so the video stays on your device. The first time, your browser downloads ffmpeg once, about 30 MB. After that your computer does the work, and that can take several times the length of the video. You can stop it at any time.",
+      "There is no fixed size limit, only the memory of your device. On a phone, videos above 200 MB tend to fail, so use a computer for those. For a 4K recording, enter a maximum width such as 1920 pixels. The MP4 gets smaller and is ready sooner.",
     ],
   },
   {
@@ -135,7 +135,7 @@ export const PAGES: Page[] = [
     body: [
       "ffmpeg runs as WebAssembly in your browser. It reads the audio track, drops the picture and encodes the sound with LAME as a variable bitrate MP3 at level 2. That averages around 190 kbit/s and sounds good for speech and music alike. One hour of audio comes out at roughly 85 MB.",
       "Since nothing is uploaded, this also works for confidential recordings such as internal meetings. The file is processed in your browser's memory and goes straight into your downloads folder.",
-      "If you are in a hurry and the video is under 200 MB, switch to “On Cloudflare” above. Cloudflare then makes an M4A file with AAC sound, which every current device plays. We delete the copy at Cloudflare as soon as the result is ready, and the download itself after 24 hours.",
+      "If your video is an MP4 of up to a minute, you can also switch to “On Cloudflare” above and pick M4A. Cloudflare then saves the sound as AAC, which every current device plays, sends it straight back and keeps no copy.",
     ],
   },
   {
