@@ -1,27 +1,27 @@
 # convert.
 
-convert turns the file you have into the file you need. Images and short videos are handled by Cloudflare Images and Stream and deleted after 24 hours. Everything else runs through ffmpeg.wasm in the browser and never leaves the visitor's machine.
+convert turns the file you have into the file you need. Images and short MP4s are converted on their way through Cloudflare. Everything else runs through ffmpeg.wasm in the browser and never leaves the visitor's machine. No file is stored, neither before nor after the conversion.
 
-**License:** MIT · self-hosted on your own Cloudflare account
+**Live:** [convert.shiftbloom.studio](https://convert.shiftbloom.studio), free and without an account · **License:** MIT
 
 Before converting, people choose where it happens. "On Cloudflare" is faster and uploads the file. "In your browser" is slower and keeps the file on the device. Each row in the list shows which of the two it will use, and limits are checked before anything is uploaded.
 
 | Input | On Cloudflare | In the browser |
 | --- | --- | --- |
 | Images (PNG, JPG, WebP, AVIF, GIF, HEIC) | PNG, JPG, WebP or AVIF through the Images binding, with quality and maximum width | PNG, JPG or WebP, or several photos as one PDF |
-| Video (MP4, MOV, WebM, MKV and more) | MP4 (H.264), M4A audio or a still frame through Media Transformations or Stream | MP4, WebM, GIF, MP3 or a still frame. MP3 is offered in both modes and always runs in the browser, because Cloudflare only extracts M4A |
+| Video (MP4, MOV, WebM, MKV and more) | MP4 (H.264), M4A audio or a still frame through Media Transformations, for MP4s of up to a minute and 100 MB | MP4, WebM, GIF, MP3 or a still frame. MP3 is offered in both modes and always runs in the browser, because Cloudflare only extracts M4A. Videos that are too long or not an MP4 run here too, whichever mode is set |
 | Audio (MP3, WAV, FLAC, OGG and more) | not offered | MP3, WAV, OGG, M4A, or an MP4 that shows a cover image (JPG, PNG or WebP, up to 20 MB and 50 megapixels) for the length of the track |
 
 ## Features
 
 - Image conversion on Cloudflare with quality and maximum width. Images are never stored.
-- Cloud video jobs for MP4, M4A and still frames, run as durable Workflows with retries and live progress.
+- Short MP4s to MP4, M4A or a still frame on Cloudflare, streamed through in a single request. Videos are never stored either.
 - Local image, video and audio conversion in the browser with ffmpeg.wasm, so those files never leave the device.
 - A size limit ("Must be under"): photos and videos are made to fit in the browser by quality, bitrate and width. A result above the limit is never offered as a download.
 - Several photos into one A4 PDF in the browser, with sortable pages.
 - Eleven format pages such as `/heic-to-jpg`, plus a sitemap, `robots.txt` and `llms.txt`.
 - Turnstile, origin checks, file signature checks, per-IP rate limits and daily quotas to keep the free service usable and its costs predictable.
-- No accounts, no analytics and no cookies. Inputs and results are deleted after at most 24 hours.
+- No accounts and no cookies. No bucket and no database for files, because none are kept.
 
 ## How it works
 
@@ -31,35 +31,27 @@ browser ──▶ Worker (src/index.ts)
              ├─ GET  /privacy, /imprint, …    legal pages (src/legal.ts), operator from LEGAL_* vars
              ├─ POST /api/session ─────────▶ Turnstile ─▶ 20 minute key for images
              ├─ POST /api/image ───────────▶ checks ─▶ Images binding ─▶ response (nothing stored)
-             ├─ POST /api/jobs ────────────▶ Turnstile + rate limit + daily quotas, then:
-             │    MP4 ≤ 100 MB, ≤ 1 min ─ PUT /api/jobs/:id/upload ─▶ R2 in/ ─┐
-             │    other ≤ 200 MB ──────── direct upload to Stream ─────────────┤
-             │                                                                 ▼
-             │                                           Workflow convert-job
-             │                       media:  R2 ─▶ Media binding ─▶ R2 out/
-             │                       stream: wait for encode ─▶ MP4/M4A download ─▶ R2 out/ ─▶ delete video
-             ├─ GET  /api/jobs/:id           progress (D1)
-             ├─ GET  /api/jobs/:id/download  result (R2)
+             ├─ POST /api/videos ──────────▶ Turnstile + limits + daily quotas ─▶ ticket for one upload
+             ├─ PUT  /api/video ───────────▶ ticket ─▶ Media binding ─▶ response (nothing stored)
              └─ GET  /api/quota              remaining daily allowance
 ```
 
-Workers serve the HTTP API, the pages, the font proxy and an hourly cleanup cron. A Workflow drives each video job through its steps with retries. R2 holds inputs and results, and a lifecycle rule removes everything after one day. D1 keeps job state and the daily usage counters from `schema.sql`.
+One Worker serves the HTTP API, the pages and the font proxy. A Durable Object (`src/usage.ts`) keeps the daily usage counters and deletes them the next day.
 
-Images uses the Images binding. MP4 inputs up to 100 MB and one minute take the fast path through Media Transformations, which cuts its output at 60 seconds. Still frames take it at any length. Every other video, and any whose length the browser could not read, goes through Stream, and the Stream copy is deleted as soon as the result is in R2. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
+Images uses the Images binding. MP4s of up to 100 MB and one minute stream through Media Transformations, which cuts its output at 60 seconds, and still frames work for MP4s of up to ten minutes. The upload and the result are the two halves of one request, so there is nothing to clean up afterwards and no link that could leak. Every other video, and any whose length the browser can't read, is converted in the browser. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
 
 ### Abuse and bad files
 
-- Turnstile runs before each video job and before an image session. The script only loads once someone converts on Cloudflare, and the Worker checks the token's hostname and action.
+- Turnstile runs before each video and before an image session. The script only loads once someone converts on Cloudflare, and the Worker checks the token's hostname and action.
 - Every POST and PUT to the API must come from the page's own origin.
 - Images are read into memory (at most 20 MB) and must start with the magic bytes of PNG, JPEG, GIF, WebP, AVIF or HEIC. SVG is refused. Their dimensions are read before decoding, and anything over 50 megapixels or 12,000 pixels per side is refused.
-- MP4 uploads must start with an `ftyp` box that isn't an image brand, checked before a byte reaches R2. Uploads must come from the connection that created the job. Other videos go to Stream, which refuses anything it can't decode, with a 10 minute limit.
+- A video upload needs a ticket: signed, tied to the connection, the file size and the settings, valid for ten minutes and good for one upload. The file must start with an `ftyp` box that isn't an image brand, checked before Cloudflare converts it.
 - Results are always served as downloads with the target's type, `nosniff` and a sandbox CSP. Pages send `frame-ancestors 'none'`.
-- Rate limits and quotas key on an HMAC of the IP and the day, derived from the Turnstile secret. Workers rate limits cap each connection per minute, and D1 counters cap it per day.
-- The hourly cron deletes inputs older than 2 hours, results older than 23 hours, Stream copies, job rows after 2 days and counters after 7.
+- Rate limits and quotas key on an HMAC of the IP and the day, derived from the Turnstile secret. Workers rate limits cap each connection per minute, and the counters cap it per day.
 
 ### Limits
 
-On Cloudflare, images can be up to 20 MB, which is the input limit of the Images binding. Videos can be up to 200 MB and 10 minutes, with MP4 up to 100 MB and one minute taking the faster path. Resizing a video or removing its audio only works on that path; for other videos the page offers the browser instead. In the browser the only limit is the device's memory.
+On Cloudflare, images can be up to 20 MB, which is the input limit of the Images binding. Videos have to be MP4s of up to 100 MB and one minute, the limits of Media Transformations. In the browser the only limit is the device's memory.
 
 The per-IP and global daily quotas live in `wrangler.jsonc` under `vars` and keep the bill predictable.
 
@@ -76,37 +68,33 @@ Set `PASS_ISSUER` to stem's origin and add convert's origin to that stem's `PASS
 ## Tech stack
 
 - TypeScript Worker modules bundled by Wrangler (types only, checked with `tsc`), with the UI in one HTML file. ffmpeg.wasm runs in a web worker in the browser.
-- Cloudflare Workers with Workflows, R2, D1, Images, Media Transformations, Stream, Turnstile, rate limiting and a Cron Trigger
+- Cloudflare Workers with Images, Media Transformations, Durable Objects, Turnstile and rate limiting
 - Node.js 26 for builds and checks
 
 ## Self-hosting
 
-You need a Cloudflare account with Workers Paid (for Workflows), R2, Images and Stream enabled, plus Node.js 26.
+You need a Cloudflare account with Images enabled (it covers Media Transformations too) and Node.js 26.
 
 ```sh
 git clone https://github.com/shiftbloom-studio/convert && cd convert
 npm install
 npx wrangler login
 
-# 1. storage
-npx wrangler r2 bucket create convert-files
-npx wrangler r2 bucket lifecycle add convert-files expire-1d --expire-days 1 --force
-npx wrangler d1 create convert-db          # paste the id into wrangler.jsonc
-npm run db:init                             # creates the tables from schema.sql
-
-# 2. bot protection: create a Turnstile widget for your hostname, then
+# 1. bot protection: create a Turnstile widget for your hostname, then
 #    set TURNSTILE_SITEKEY in wrangler.jsonc and the secret here:
 npx wrangler secret put TURNSTILE_SECRET
 
-# 3. ship it
+# 2. ship it
 npm run deploy
 ```
 
 To use your own domain, uncomment `routes` in `wrangler.jsonc`. Rate-limit `namespace_id`s must be unique per account, so change them if they collide with another Worker. Point `REPO` in `src/pages.ts` and the GitHub links in `src/ui.html` at your fork.
 
+Coming from 1.1.0 or earlier? The bucket `convert-files`, the database `convert-db` and the Workflow `convert-job` aren't used anymore. Nothing deletes old files from that bucket now, so empty and remove it, then delete the other two. Longer videos on Cloudflare (through Stream) are gone as well, because they need storage; 1.1.0 is the last version that has them.
+
 ### Deploy with Workers Builds
 
-Workers Builds deploys every push to `main`, and no API token is stored on GitHub. Connect the repository to the Worker in the Cloudflare dashboard (Settings > Build). Keep the D1 database id out of the repository: let the build command fill it into a deploy config from a build variable, and deploy that config with `npx wrangler deploy --keep-vars`, so the vars you set in the dashboard stay. The build picks up Node 26 from `.node-version`.
+convert.shiftbloom.studio deploys with Workers Builds on every push to `main`, and no API token is stored on GitHub. Connect the repository to the Worker in the Cloudflare dashboard (Settings > Build) and deploy with `npx wrangler deploy --keep-vars`, so vars you add in the dashboard stay. Vars that `wrangler.jsonc` also names are overwritten by the file, so remove its `vars` in the build command if you set them in the dashboard. The build picks up Node 26 from `.node-version`.
 
 ### Logs in PostHog
 
@@ -116,13 +104,13 @@ Workers Logs can be exported over OpenTelemetry without code changes. Create a l
 "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false, "destinations": ["<your-destination-name>"] } }
 ```
 
-Keep `invocation_logs` off: Cloudflare's invocation logs contain the full request URL, and a job's URL is the link to its result. With `POSTHOG_LOGS` set, convert writes its own line per request instead (method, path with job IDs masked, target format, quality and width, status, duration, IP, country, user agent, language, content type and length) and one line per finished conversion (engine, target format, duration).
+Keep `invocation_logs` off: Cloudflare's invocation logs contain the full request with all its headers. With `POSTHOG_LOGS` set, convert writes its own line per request instead (method, path, target format, quality and width of an image, status, duration, IP, country, user agent, language, content type and length).
 
 Set the var `POSTHOG_LOGS` to `us` or `eu` (the same region as the destination) so the privacy policy names PostHog and where it stores the logs.
 
 ### Usage statistics with PostHog (optional)
 
-With the secret `POSTHOG_KEY` (a PostHog project token, `npx wrangler secret put POSTHOG_KEY`; region via the var `POSTHOG_HOST`, default `https://us.i.posthog.com`), the converter pages and the legal pages load `/_sb/init.js`. It loads posthog-js through `/_sb/*` on convert's own origin, so the CSP needs no new hosts. posthog-js runs cookieless, without session replay; autocapture only records clicks on buttons and links with text masked; job URLs and every path that isn't a converter or legal page are reported as `/[private]`. Turn on cookieless tracking in the PostHog project settings.
+With the secret `POSTHOG_KEY` (a PostHog project token, `npx wrangler secret put POSTHOG_KEY`; region via the var `POSTHOG_HOST`, default `https://us.i.posthog.com`), the converter pages and the legal pages load `/_sb/init.js`. It loads posthog-js through `/_sb/*` on convert's own origin, so the CSP needs no new hosts. posthog-js runs cookieless, without session replay; autocapture only records clicks on buttons and links with text masked; every path that isn't a converter or legal page are reported as `/[private]`. Turn on cookieless tracking in the PostHog project settings.
 
 The page sends `files_added` (counts by kind), `conversion_started`, `conversion_completed` and `conversion_failed` (kind, extension, target, cloud or browser, duration class). Audio turned into a cover video shows up there as the target `cover`. The Worker sends `image_converted`, `video_job_created`, `video_job_done`, `video_job_failed` and `$exception`, without IP or person profile. File names, sizes, contents and passes are never sent. The privacy policy gains a "Usage statistics" section (EN and DE).
 
@@ -130,7 +118,7 @@ The page sends `files_added` (counts by kind), `conversion_started`, `conversion
 
 ```sh
 cp .dev.vars.example .dev.vars   # Turnstile test secret
-npm run dev                      # wrangler dev --remote (Images, Media and Stream need remote bindings)
+npm run dev                      # wrangler dev --remote (Images and Media need remote bindings)
 npm run typecheck                # tsc for the Worker and for the scripts
 npm run check                    # type check, syntax check of the browser scripts, tests
 npm run build                    # wrangler dry run into dist/
@@ -138,9 +126,9 @@ npm run build                    # wrangler dry run into dist/
 
 ## Privacy
 
-convert has no accounts and sets no cookies. There is no analytics script.
+convert has no accounts and sets no cookies. An analytics script only loads when you set `POSTHOG_KEY`.
 
-Uploaded videos and results stay in R2 for at most 24 hours. Images are converted in a single request and never stored. Stream copies are deleted as soon as the result is saved. Files converted in the browser are never uploaded.
+Images and videos sent to Cloudflare are converted in a single request and never stored. Their names aren't sent. Files converted in the browser are never uploaded.
 
 IP addresses are only used as a keyed hash that changes every day, for rate limits and quotas. Fonts and the ffmpeg core are served by the Worker, so visitors never connect to Google Fonts, Fontshare or jsDelivr. Turnstile loads only when something is converted on Cloudflare.
 

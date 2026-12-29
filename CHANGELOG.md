@@ -4,6 +4,14 @@ All notable changes to this project are listed here.
 
 ## Unreleased
 
+### Changed
+- Files are no longer stored. Short MP4s are converted in a single request, like images, and the result goes straight back to the browser.
+- Videos Cloudflare can't take that way (longer than a minute, over 100 MB or not an MP4) are converted in the browser on their own, also with "On Cloudflare" selected.
+- Daily counters moved from D1 to a Durable Object and are deleted the next day.
+
+### Removed
+- Conversion through Cloudflare Stream, the Workflow, the R2 bucket, the D1 database and the hourly cleanup. The README says what to delete when you update.
+
 ### Added
 - Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason, and a file that already fits only loses its metadata.
 - Conversions in the browser can be stopped, and long videos say beforehand that they take a while.
@@ -11,8 +19,8 @@ All notable changes to this project are listed here.
 - Several photos into one PDF, made in the browser, with pages in the order you choose and an optional size limit. The page `/jpg-to-pdf`.
 
 ### Fixed
-- MP4 files longer than a minute came back cut to 60 seconds. They now go through Cloudflare Stream and keep their full length.
-- "Remove audio" and "Max width" were ignored for videos converted by Stream. The page now offers to convert those in the browser.
+- MP4 files longer than a minute came back cut to 60 seconds. The browser converts them now, in full length.
+- "Remove audio" and "Max width" were ignored for longer videos.
 - Videos with an odd width or height failed to convert to MP4 in the browser.
 - Transparent areas turned black when an image was converted to JPG in the browser. They are white now.
 - Images too large for AVIF come back from Cloudflare as WebP or JPG. The download now carries the right name and type, and the page says so.
