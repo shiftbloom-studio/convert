@@ -259,9 +259,13 @@ async function createVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
 /** Keeps what arrives of the result in memory until the upload has ended, then passes the rest straight on. */
 async function afterUpload(media: ReadableStream<Uint8Array>, uploaded: Promise<void>, stop: () => void, ctx: ExecutionContext) {
   const reader = media.getReader(), held: Uint8Array[] = [];
-  const ended = uploaded.then(() => null);
-  let bytes = 0, last = reader.read();
-  for (let r; (r = await Promise.race([ended, last])); last = reader.read()) {
+  let bytes = 0, over = false, last = reader.read();
+  const ended = uploaded.then(() => { over = true; });
+  for (;; last = reader.read()) {
+    // The race carries no data, because ended keeps every value alive that raced with it.
+    await Promise.race([ended, last.then(() => {})]);
+    if (over) break;
+    const r = await last;
     if (r.done) {
       stop();
       await ended;
@@ -283,7 +287,7 @@ async function afterUpload(media: ReadableStream<Uint8Array>, uploaded: Promise<
       if (done) return await w.close();
       await w.write(value);
     } catch (e) {
-      return void (await w.abort(e));
+      return void (await Promise.allSettled([w.abort(e), reader.cancel(e)]));
     }
     w.releaseLock();
     reader.releaseLock();
