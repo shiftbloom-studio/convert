@@ -7,7 +7,10 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.ts";
 
 const DAY = 86400 * 1000;
-const today = () => new Date().toISOString().slice(0, 10);
+export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const today = () => dayOf(Date.now());
+// Shortly after midnight UTC, so no counter outlives its day by more than an hour.
+const nextCleanup = () => (Math.floor(Date.now() / DAY) + 1) * DAY + 3600 * 1000;
 
 export class Usage extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -15,11 +18,11 @@ export class Usage extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, subject TEXT NOT NULL, units INTEGER NOT NULL, PRIMARY KEY (day, subject)) WITHOUT ROWID");
   }
 
-  /** Counts one for the subject today and returns today's total. */
-  async add(subject: string): Promise<number> {
+  /** Counts one for the subject on that day and returns the day's total. */
+  async add(subject: string, day = today()): Promise<number> {
     const { units } = this.ctx.storage.sql.exec<{ units: number }>(
-      "INSERT INTO usage (day, subject, units) VALUES (?, ?, 1) ON CONFLICT(day, subject) DO UPDATE SET units = units + 1 RETURNING units", today(), subject).one();
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + DAY);
+      "INSERT INTO usage (day, subject, units) VALUES (?, ?, 1) ON CONFLICT(day, subject) DO UPDATE SET units = units + 1 RETURNING units", day, subject).one();
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(nextCleanup());
     return units;
   }
 
@@ -29,9 +32,9 @@ export class Usage extends DurableObject<Env> {
     return subjects.map((s) => this.ctx.storage.sql.exec<{ units: number }>("SELECT units FROM usage WHERE day = ? AND subject = ?", day, s).toArray()[0]?.units ?? 0);
   }
 
-  // Runs once a day while there is something to delete, so no counter outlives its day by more than one.
+  // Runs once a day while there is something to delete.
   async alarm() {
     this.ctx.storage.sql.exec("DELETE FROM usage WHERE day < ?", today());
-    if (this.ctx.storage.sql.exec("SELECT 1 FROM usage LIMIT 1").toArray().length) await this.ctx.storage.setAlarm(Date.now() + DAY);
+    if (this.ctx.storage.sql.exec("SELECT 1 FROM usage LIMIT 1").toArray().length) await this.ctx.storage.setAlarm(nextCleanup());
   }
 }

@@ -38,7 +38,7 @@ browser ──▶ Worker (src/index.ts)
 
 One Worker serves the HTTP API, the pages and the font proxy. A Durable Object (`src/usage.ts`) keeps the daily usage counters and deletes them the next day.
 
-Images uses the Images binding. MP4s of up to 100 MB and one minute stream through Media Transformations, which cuts its output at 60 seconds, and still frames work for MP4s of up to ten minutes. The upload and the result are the two halves of one request, so there is nothing to clean up afterwards and no link that could leak. Every other video, and any whose length the browser can't read, is converted in the browser. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
+Images uses the Images binding. MP4s of up to 100 MB and one minute stream through Media Transformations, which cuts its output at 60 seconds. The result waits in the Worker's memory until the upload has ended, because browsers only read it then. The upload and the result are the two halves of one request, so there is nothing to clean up afterwards and no link that could leak. Every other video, and any whose length the browser can't read, is converted in the browser. Local conversions run ffmpeg.wasm in a web worker (`src/ffworker.js.txt`). The Worker serves the core under `/vendor/`, fetched once from jsDelivr and cached at the edge, and every local result is written without metadata or chapters.
 
 ### Abuse and bad files
 
