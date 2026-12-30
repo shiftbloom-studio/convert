@@ -23,7 +23,7 @@ const IMAGE_SIDE = 12000;
 const SESSION_TTL = 20 * 60;
 const TICKET_TTL = 10 * 60;
 const CHUNK = 256 * 1024; // how much of a video is read at a time
-const HELD_BYTES = 48 * MB; // the most of a result that waits in memory (a Worker has 128 MB)
+const HELD_BYTES = 32 * MB; // the most of a result that waits in memory. The page sends three videos at once, and they can share one Worker's 128 MB.
 const IMAGE_FORMATS: Record<string, ImageOutputOptions["format"]> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", avif: "image/avif" };
 type VideoTarget = { mode: "video" | "audio" | "frame"; ext: string; type: string };
 const VIDEO_TARGETS: Record<string, VideoTarget> = {
@@ -267,17 +267,18 @@ async function afterUpload(media: ReadableStream<Uint8Array>, uploaded: Promise<
       await ended;
       break;
     }
-    held.push(r.value);
+    held.push(r.value.slice()); // a copy, because a small piece keeps a 4 KB buffer alive
     if ((bytes += r.value.byteLength) > HELD_BYTES) {
       void reader.cancel().catch(() => {});
       throw new Error("The result outgrew the memory before the upload had ended");
     }
   }
+  if (!held.length) await last; // a failure right after the upload still gets a proper answer
   const { readable, writable } = new IdentityTransformStream();
   ctx.waitUntil((async () => {
     const w = writable.getWriter();
     try {
-      for (const chunk of held) await w.write(chunk);
+      while (held.length) await w.write(held.shift()!);
       const { done, value } = await last;
       if (done) return await w.close();
       await w.write(value);
