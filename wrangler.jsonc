@@ -20,6 +20,8 @@
   // No bucket, database or queue: files only pass through.
   "images": { "binding": "IMAGES" },
   "media": { "binding": "MEDIA" },
+  // Up to 1.1.0 a cron deleted old files. The empty list removes it from copies that still have it.
+  "triggers": { "crons": [] },
   // SPENT: spent passes, one object per issuer key (src/passes.ts). USAGE: daily counters (src/usage.ts).
   "durable_objects": { "bindings": [{ "name": "SPENT", "class_name": "SpentPasses" }, { "name": "USAGE", "class_name": "Usage" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpentPasses"] }, { "tag": "v2", "new_sqlite_classes": ["Usage"] }],

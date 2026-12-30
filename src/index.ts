@@ -11,7 +11,7 @@ import { phCapture, phException, phProxy, phScriptTag } from "./posthog.ts";
 import PASSES_JS from "./passes.client.js";
 import { spendPass, unspendPass, passConfig, passIssuer, SpentPasses } from "./passes.ts";
 import { MEDIA_BYTES, mediaTakes } from "./engine.ts";
-import { Usage } from "./usage.ts";
+import { Usage, dayOf } from "./usage.ts";
 import type { Env, Home, Page } from "./types.ts";
 
 export { SpentPasses, Usage };
@@ -22,6 +22,8 @@ const IMAGE_PIXELS = 50e6; // decompression bombs: refuse anything larger before
 const IMAGE_SIDE = 12000;
 const SESSION_TTL = 20 * 60;
 const TICKET_TTL = 10 * 60;
+const CHUNK = 256 * 1024; // how much of a video is read at a time
+const HELD_BYTES = 48 * MB; // the most of a result that waits in memory (a Worker has 128 MB)
 const IMAGE_FORMATS: Record<string, ImageOutputOptions["format"]> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", avif: "image/avif" };
 type VideoTarget = { mode: "video" | "audio" | "frame"; ext: string; type: string };
 const VIDEO_TARGETS: Record<string, VideoTarget> = {
@@ -237,7 +239,7 @@ async function createVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
   if (!success) return err("Too many requests. Wait a minute and try again.", 429);
   const { size = 0, type, target = "", duration, width, mute, time, turnstile } = await req.json<VideoRequest>().catch(() => ({}) as VideoRequest);
   if (!Object.hasOwn(VIDEO_TARGETS, target)) return err("Unknown target format.");
-  if (!mediaTakes({ mp4: type === "video/mp4", size, seconds: Number(duration) || 0, mode: VIDEO_TARGETS[target].mode })) return err(VIDEO_MSG, 413);
+  if (!mediaTakes({ mp4: type === "video/mp4", size, seconds: Number(duration) || 0 })) return err(VIDEO_MSG, 413);
   if (!(await verifyTurnstile(env, turnstile, req, url))) return err("The bot check failed. Reload the page and try again.", 403);
   const daily = await takeDaily(req, env, url, "job", +env.JOB_DAILY_PER_IP, +env.JOB_DAILY_GLOBAL, ip);
   if (daily) return daily;
@@ -254,6 +256,41 @@ async function createVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
   return json({ ticket }, 200, { "cache-control": "no-store" });
 }
 
+/** Keeps what arrives of the result in memory until the upload has ended, then passes the rest straight on. */
+async function afterUpload(media: ReadableStream<Uint8Array>, uploaded: Promise<void>, stop: () => void, ctx: ExecutionContext) {
+  const reader = media.getReader(), held: Uint8Array[] = [];
+  const ended = uploaded.then(() => null);
+  let bytes = 0, last = reader.read();
+  for (let r; (r = await Promise.race([ended, last])); last = reader.read()) {
+    if (r.done) {
+      stop();
+      await ended;
+      break;
+    }
+    held.push(r.value);
+    if ((bytes += r.value.byteLength) > HELD_BYTES) {
+      void reader.cancel().catch(() => {});
+      throw new Error("The result outgrew the memory before the upload had ended");
+    }
+  }
+  const { readable, writable } = new IdentityTransformStream();
+  ctx.waitUntil((async () => {
+    const w = writable.getWriter();
+    try {
+      for (const chunk of held) await w.write(chunk);
+      const { done, value } = await last;
+      if (done) return await w.close();
+      await w.write(value);
+    } catch (e) {
+      return void (await w.abort(e));
+    }
+    w.releaseLock();
+    reader.releaseLock();
+    await media.pipeTo(writable);
+  })().catch((e) => console.error("video result broke off", e)));
+  return readable;
+}
+
 // The upload streams through Media Transformations and the result streams back in the same request.
 // Neither is written anywhere.
 async function handleVideo(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
@@ -262,34 +299,33 @@ async function handleVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
   if (!t) return err("The upload took too long to start. Try again.", 401);
   const size = +req.headers.get("content-length")! || 0;
   if (!req.body || size !== t.size || size > MEDIA_BYTES) return err("This isn't the file that was checked. Try again.", 413);
-  if (!(await takeQuota(env, "ticket:" + t.id, 1))) return err("This upload was already used. Try again.", 409);
+  if ((await usage(env).add("ticket:" + t.id, dayOf(t.exp * 1000))) > 1) return err("This upload was already used. Try again.", 409);
   const target = VIDEO_TARGETS[t.target];
 
-  // Check the first bytes before Cloudflare sees the video, then stream the rest through.
-  const reader = req.body.getReader();
-  let head = new Uint8Array(0);
-  while (head.byteLength < 12) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const next = new Uint8Array(head.byteLength + value.byteLength);
-    next.set(head);
-    next.set(value, head.byteLength);
-    head = next;
-  }
-  if (!isMp4Head(head)) {
-    await reader.cancel().catch(() => {});
+  const reader = req.body.getReader({ mode: "byob" });
+  const next = async () => (await reader.readAtLeast(CHUNK, new Uint8Array(CHUNK))).value;
+  // Check the first bytes before Cloudflare sees the video, then stream it through.
+  const first = await next();
+  if (!first?.length || !isMp4Head(first)) {
+    while ((await next())?.length);
     return err("This file isn't an MP4. Pick an in-browser format, or rename it to what it really is.", 415);
   }
+  // Browsers read the answer only once their upload has ended. So the upload is always read to its end,
+  // also when Media Transformations needs no more of it, and the answer waits for that.
   const { readable, writable } = new FixedLengthStream(size);
-  const body = req.body;
-  const pump = (async () => {
+  let wanted = true, stop!: () => void;
+  const stopped = new Promise<void>((done) => (stop = () => { wanted = false; done(); }));
+  const uploaded = (async () => {
     const w = writable.getWriter();
-    await w.write(head);
-    w.releaseLock();
-    reader.releaseLock();
-    await body.pipeTo(writable); // ends both sides when either breaks off
-  })().catch((e) => console.error("video upload broke off", e));
-  ctx.waitUntil(pump);
+    try {
+      for (let chunk: Uint8Array | undefined = first; chunk?.length; chunk = await next()) if (wanted) await Promise.race([w.write(chunk).catch(stop), stopped]);
+      if (wanted) await Promise.race([w.close().catch(stop), stopped]);
+    } catch (e) {
+      w.abort(e).catch(() => {}); // the browser hung up
+      throw e;
+    }
+  })();
+  uploaded.catch((e) => console.error("video upload broke off", e));
 
   try {
     let v: MediaTransformer | MediaTransformationGenerator = env.MEDIA.input(readable);
@@ -300,10 +336,12 @@ async function handleVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
       out.time = (t.time || "0s") as MediaTransformationOutputOptions["time"];
     }
     if (target.mode === "video" && t.mute) out.audio = false;
-    const media = await v.output(out).media();
+    const result = await afterUpload(await v.output(out).media(), uploaded, stop, ctx);
     void phCapture(env, ctx, "video_job_done", { engine: "media", target: t.target });
-    return new Response(media, { headers: { ...FILE_HEADERS, "content-type": target.type, "content-disposition": `attachment; filename="video.${target.ext}"` } });
+    return new Response(result, { headers: { ...FILE_HEADERS, "content-type": target.type, "content-disposition": `attachment; filename="video.${target.ext}"` } });
   } catch (e) {
+    stop();
+    await uploaded.catch(() => {});
     void phCapture(env, ctx, "video_job_failed", { engine: "media", reason: "error" });
     void phException(env, ctx, e, { where: "video", engine: "media" });
     return err("Cloudflare couldn't convert this video. Your browser may still manage it.", 422, e);
