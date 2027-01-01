@@ -3,8 +3,8 @@
 ## What this is
 
 `convert`: a free image, video and audio converter at https://convert.shiftbloom.studio. Images and short MP4s are
-converted on their way through Cloudflare (Images binding, Media Transformations) and never stored;
-everything else runs in the browser with ffmpeg.wasm. No accounts, no cookies. MIT licensed (brand assets excluded).
+converted on their way through Cloudflare (Images binding, Media Transformations) and never stored, unless
+`CLOUD_CONVERSION` is `off`, as on the live site; everything else runs in the browser. No accounts, no cookies. MIT licensed (brand assets excluded).
 
 ## Stack
 
@@ -19,7 +19,8 @@ Durable Objects (daily counters, spent Privacy Pass tokens), Turnstile, Workers 
 - `src/passes.ts` + `src/passes.client.js` Privacy Pass support (optional, `PASS_ISSUER`)
 - `src/posthog.ts`, `src/accesslog.ts` optional PostHog logs and usage events
 - `src/bloom.ts`, `src/og.png`, `assets/og.html` brand mark and OG image source
-- `src/ffworker.js.txt` the ffmpeg.wasm web worker, served as text
+- `src/ffworker.js.txt` the ffmpeg.wasm web worker, `src/imgworker.js.txt` the one for HEIC and AVIF, both served as text
+- `src/mode.ts` the switch `CLOUD_CONVERSION` (`off`: browser only, as on the live site) and the helpers for text that differs between the two
 - `src/types.ts` `Env` (bindings, vars, secrets) and shared types
 - `wrangler.jsonc` bindings and vars; `.dev.vars.example` local secrets template
 - `scripts/check.ts` syntax check of browser scripts; `test/*.test.ts` Node test runner tests
@@ -43,6 +44,7 @@ CI runs `npm run check` and `npm run build`.
 - Conventional Commits; squash merge; English; Node 26.
 - Keep the Worker runtime dependency-free and the UI a single HTML file.
 - New cloud features must stay inside the cost guards (Turnstile, rate limits, daily quotas) or add their own.
+- Text that names Cloudflare as the converter needs a browser version next to it (`test/mode.test.ts` checks).
 - UI changes: include a screenshot in the PR. Update README/privacy text when behavior changes.
 
 ## Gotchas

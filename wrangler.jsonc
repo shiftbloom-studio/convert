@@ -33,6 +33,9 @@
   ],
 
   "vars": {
+    // "off": the Worker only serves the site and every file is converted in the visitor's browser. Turnstile,
+    // the allowances and passes aren't used then.
+    "CLOUD_CONVERSION": "on",
     // Turnstile test key (always passes). Replace with your own widget's site key.
     "TURNSTILE_SITEKEY": "1x00000000000000000000AA",
     "IMAGE_DAILY_PER_IP": "100",

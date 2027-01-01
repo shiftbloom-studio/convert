@@ -4,7 +4,9 @@ import HTML from "./ui.html";
 import { faviconSvg } from "./bloom.ts";
 import FFWORKER from "./ffworker.js.txt";
 import OG from "./og.png";
-import { HOME, FAQ, PAGES, REPO, UPDATED } from "./pages.ts";
+import IMGWORKER from "./imgworker.js.txt";
+import { cloudOn, pick } from "./mode.ts";
+import { REPO, UPDATED, site } from "./pages.ts";
 import { LEGAL, legalPage } from "./legal.ts";
 import { requestLine } from "./accesslog.ts";
 import { phCapture, phException, phProxy, phScriptTag } from "./posthog.ts";
@@ -355,26 +357,32 @@ async function handleVideo(req: Request, env: Env, url: URL, ctx: ExecutionConte
 
 const csp = (env: Env) => [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com blob:",
+  `script-src 'self' 'unsafe-inline' ${cloudOn(env) ? "https://challenges.cloudflare.com " : ""}blob:`,
   "worker-src 'self' blob:",
   // The pass issuer (stem), when passes are on: the page fetches passes from it.
-  `connect-src 'self'${passIssuer(env) ? " " + passIssuer(env) : ""} blob: data:`,
+  `connect-src 'self'${cloudOn(env) && passIssuer(env) ? " " + passIssuer(env) : ""} blob: data:`,
   "img-src 'self' blob: data:",
   "media-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
-  "frame-src https://challenges.cloudflare.com",
+  cloudOn(env) ? "frame-src https://challenges.cloudflare.com" : "frame-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",
   "object-src 'none'",
 ].join("; ");
 
-// ffmpeg.wasm core, fetched once from npm's CDN and served from here, so visitors never
-// connect to a third party. Pinned version; the cache keeps it at the edge.
-const FFMPEG_CORE = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/";
+// The programs that convert in the browser: ffmpeg, libheif for HEIC and libaom for AVIF. Fetched once from npm's
+// CDN and served from here, so visitors never connect to a third party. Pinned versions; the cache keeps them at the edge.
+const VENDOR: Record<string, string> = {
+  "ffmpeg-core.js": "@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js",
+  "ffmpeg-core.wasm": "@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm",
+  "libheif.mjs": "libheif-js@1.23.7/libheif-wasm/libheif-bundle.mjs",
+  "avif_enc.js": "@jsquash/avif@2.1.1/codec/enc/avif_enc.js",
+  "avif_enc.wasm": "@jsquash/avif@2.1.1/codec/enc/avif_enc.wasm",
+};
 async function vendor(file: string) {
-  const r = await fetch(FFMPEG_CORE + file, { cf: { cacheEverything: true, cacheTtl: 31536000 } });
+  const r = await fetch("https://cdn.jsdelivr.net/npm/" + VENDOR[file], { cf: { cacheEverything: true, cacheTtl: 31536000 } });
   if (!r.ok) return err("Not found", 404);
   return new Response(r.body, {
     headers: {
@@ -423,20 +431,22 @@ async function fontFile(kind: string, path: string) {
 // ---------------------------------------------------------------- Pages
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
 const ldJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
-const BY_SLUG = Object.fromEntries(PAGES.map((p) => [p.slug, p]));
+const CLOUD_SITE = site(true), BROWSER_SITE = site(false);
+const siteOf = (env: Env) => (cloudOn(env) ? CLOUD_SITE : BROWSER_SITE);
+const PAGES = CLOUD_SITE.pages; // for what both modes share: addresses and names
 /** Paths reported to PostHog as they are: the converter pages and the legal pages. Anything else becomes /[private]. */
 const PH_KEEP = new RegExp(`^/(${[...PAGES.map((p) => p.slug), ...Object.keys(LEGAL)].map((s) => s.replace(/[^a-z0-9-]/gi, "")).join("|")})?$`);
 const fill = (tpl: string, map: Record<string, string>) => tpl.replace(/__([A-Z0-9]+)__/g, (m, k) => (k in map ? map[k] : m));
 const updated = (slug: string) => UPDATED[slug] ?? UPDATED[""];
 const faqText = (a: string, env: Env) => a.replace("__IMG_DAY__", env.IMAGE_DAILY_PER_IP).replace("__JOB_DAY__", env.JOB_DAILY_PER_IP);
 
-function app(origin: string) {
+function app(origin: string, home: Home) {
   return {
     "@type": "WebApplication",
     "@id": origin + "/#app",
     name: "convert.",
     url: origin + "/",
-    description: HOME.desc,
+    description: home.desc,
     applicationCategory: "MultimediaApplication",
     operatingSystem: "Web",
     inLanguage: "en",
@@ -450,10 +460,11 @@ function app(origin: string) {
 }
 
 function renderPage(page: Page | null, env: Env, origin: string) {
-  const p: Home = page || HOME;
+  const cloud = cloudOn(env), { home, faq: questions } = siteOf(env);
+  const p: Home = page || home;
   const url = origin + "/" + p.slug;
   const graph: object[] = [
-    app(origin),
+    app(origin, home),
     { "@type": "WebSite", "@id": origin + "/#site", name: "convert.", url: origin + "/", inLanguage: "en", publisher: { "@id": "https://shiftbloom.studio/#org" } },
     {
       "@type": "WebPage",
@@ -485,7 +496,7 @@ function renderPage(page: Page | null, env: Env, origin: string) {
       totalTime: "PT1M",
       step: [
         { "@type": "HowToStep", name: "Add the file", text: "Drop the file on the page or pick it from a folder." },
-        { "@type": "HowToStep", name: "Check the format", text: `The target is already set to ${p.example.to.toUpperCase()}. Change it or switch between Cloudflare and your browser if you like.` },
+        { "@type": "HowToStep", name: "Check the format", text: `The target is already set to ${p.example.to.toUpperCase()}. Change it${cloud ? " or switch between Cloudflare and your browser" : ""} if you like.` },
         { "@type": "HowToStep", name: "Convert and download", text: "Press Convert, wait for the progress line to fill and download the result." },
       ],
     });
@@ -494,7 +505,7 @@ function renderPage(page: Page | null, env: Env, origin: string) {
   graph.push({
     "@type": "FAQPage",
     "@id": url + "#faq",
-    mainEntity: FAQ.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: faqText(a, env) } })),
+    mainEntity: questions.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: faqText(a, env) } })),
   });
   const ex = p.example;
   const example = `<div class="sample" aria-hidden="true"><div class="row"><div class="thumb">${esc(ex.name.split(".").pop()!.slice(0, 4))}</div><div style="min-width:0">
@@ -504,9 +515,9 @@ function renderPage(page: Page | null, env: Env, origin: string) {
   const article = page
     ? `<section class="article"><h2>${esc((p as Page).h2)}</h2>${(p as Page).body.map((t) => `<p>${esc(t)}</p>`).join("")}</section>`
     : "";
-  const faq = FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(faqText(a, env))}</p></details>`).join("");
+  const faq = questions.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(faqText(a, env))}</p></details>`).join("");
   const links = PAGES.map((x) => `<a href="/${x.slug}"${page && x.slug === page.slug ? ' aria-current="page"' : ""}>${esc(x.link)}</a>`).join("");
-  return fill(HTML, {
+  return fill(pick(HTML, cloud), {
     TITLE: esc(p.title),
     DESC: esc(p.desc),
     CANONICAL: esc(url),
@@ -519,7 +530,8 @@ function renderPage(page: Page | null, env: Env, origin: string) {
     FAQ: faq,
     LINKS: links,
     PRESET: ldJson(page ? page.preset : null),
-    SITEKEY: esc(env.TURNSTILE_SITEKEY),
+    CLOUD: String(cloud),
+    SITEKEY: cloud ? esc(env.TURNSTILE_SITEKEY) : "",
     POSTHOG: phScriptTag(env),
   });
 }
@@ -537,7 +549,7 @@ a:hover{box-shadow:inset 0 0 0 1px #C81040;color:#C81040}a.home{background:#FF2E
 <nav aria-label="Common conversions">${PAGES.map((p) => `<a href="/${p.slug}">${esc(p.link)}</a>`).join("")}</nav></main></body></html>`;
 
 function sitemap(origin: string) {
-  const urls = [HOME, ...PAGES]
+  const urls = [CLOUD_SITE.home, ...PAGES]
     .map((p) => `<url><loc>${origin}/${p.slug}</loc><lastmod>${updated(p.slug)}</lastmod></url>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>\n`;
 }
@@ -547,9 +559,13 @@ const robots = (origin: string) =>
   "User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nDisallow: /api/\n\n" +
   `Sitemap: ${origin}/sitemap.xml\n`;
 
-const llms = (origin: string, env: Env) => `# convert.
+const llms = (origin: string, env: Env) => {
+  const cloud = cloudOn(env);
+  return `# convert.
 
-> A free, open source file converter. Images and short MP4 videos are converted on Cloudflare (Images, Media Transformations) and sent straight back, nothing is stored. Longer videos, WebM, GIF and audio are converted by ffmpeg.wasm inside the visitor's browser and never uploaded.
+> A free, open source file converter. ${cloud
+    ? "Images and short MP4 videos are converted on Cloudflare (Images, Media Transformations) and sent straight back, nothing is stored. Longer videos, WebM, GIF and audio are converted by ffmpeg.wasm inside the visitor's browser and never uploaded."
+    : "Images, video and audio are converted inside the visitor's browser, with ffmpeg.wasm for video and audio. Files are never uploaded."}
 
 - No account, no cookies. Licensed MIT.
 - Source and self-hosting guide: ${REPO}
@@ -557,21 +573,21 @@ const llms = (origin: string, env: Env) => `# convert.
 
 ## Limits
 
-- Cloudflare: images up to 20 MB, MP4 videos up to 100 MB and one minute.
+${cloud ? `- Cloudflare: images up to 20 MB, MP4 videos up to 100 MB and one minute.
 - Daily allowance per connection: ${env.IMAGE_DAILY_PER_IP} images and ${env.JOB_DAILY_PER_IP} videos on Cloudflare.
-- In the browser: no fixed limit, bounded by the device's memory.
-- With a size limit set, JPG, WebP, PNG and MP4 results are made in the browser and stay under it.
+` : ""}- In the browser: no fixed limit, bounded by the device's memory.
+- With a size limit set, JPG, WebP, PNG and MP4 results ${cloud ? "are made in the browser and " : ""}stay under it.
 
 ## Formats
 
-- Images on Cloudflare: PNG, JPG, WebP, AVIF, HEIC in; PNG, JPG, WebP, AVIF out.
+${cloud ? `- Images on Cloudflare: PNG, JPG, WebP, AVIF, HEIC in; PNG, JPG, WebP, AVIF out.
 - Video on Cloudflare: MP4 in; MP4 (H.264), M4A audio or a still frame out.
-- In the browser: MP4, MOV, WebM, MKV and most other video in; MP4, WebM, GIF, MP3, WAV, OGG, M4A and still frames out; PNG, JPG and WebP for images; one PDF from several photos; an MP4 from an audio file and a cover image (JPG, PNG or WebP, up to 20 MB).
+- In the browser: ` : "- "}MP4, MOV, WebM, MKV and most other video in; MP4, WebM, GIF, MP3, WAV, OGG, M4A and still frames out; HEIC, PNG, JPG, WebP, AVIF and GIF images in; PNG, JPG, WebP and AVIF out; one PDF from several photos; an MP4 from an audio file and a cover image (JPG, PNG or WebP, up to 20 MB).
 
 ## Pages
 
-${PAGES.map((p) => `- [${p.link}](${origin}/${p.slug}): ${p.desc}`).join("\n")}
-
+${siteOf(env).pages.map((p) => `- [${p.link}](${origin}/${p.slug}): ${p.desc}`).join("\n")}
+${cloud ? `
 ## HTTP API
 
 The API serves the web app. Conversions need a Cloudflare Turnstile token, so it is not meant for scripts.
@@ -579,7 +595,8 @@ The API serves the web app. Conversions need a Cloudflare Turnstile token, so it
 - POST ${origin}/api/image?format=webp|avif|png|jpeg&quality=1-100&width=px with the image as the body returns the converted image. An image too large for AVIF can come back as WebP or JPEG; the content-type says which.
 - POST ${origin}/api/videos checks a video job and returns a ticket; PUT ${origin}/api/video with the ticket and the MP4 as the body returns the converted file.
 - GET ${origin}/api/quota returns the remaining daily allowance for the caller.
-`;
+` : ""}`;
+};
 
 async function quota(req: Request, env: Env) {
   const ip = await ipHash(req, env);
@@ -592,6 +609,9 @@ async function quota(req: Request, env: Env) {
 
 const htmlHeaders = (env: Env) => ({ "content-type": "text/html; charset=utf-8", "content-security-policy": csp(env), "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin" });
 
+/** What only exists while Cloudflare converts too. Pages opened before the switch still ask for these. */
+const CLOUD_PATHS = ["/api/quota", "/api/passes/config", "/passes.js", "/api/session", "/api/image", "/api/videos", "/api/video"];
+
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const p = url.pathname;
@@ -600,11 +620,13 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   const origin = url.origin;
   const ph = await phProxy(req, env, { app: "convert", keep: PH_KEEP });
   if (ph) return ph;
+  if (!cloudOn(env) && CLOUD_PATHS.includes(p)) return err("convert works in your browser now. Reload the page and try again.", 410);
   if (m === "GET" && (p === "/" || p === "/index.html"))
     return new Response(renderPage(null, env, origin), { headers: { ...htmlHeaders(env), "cache-control": "public, max-age=300" } });
-  if (m === "GET" && BY_SLUG[p.slice(1)])
-    return new Response(renderPage(BY_SLUG[p.slice(1)], env, origin), { headers: { ...htmlHeaders(env), "cache-control": "public, max-age=300" } });
-  if (m === "GET" && p.length > 1 && p.endsWith("/") && BY_SLUG[p.slice(1, -1)]) return Response.redirect(origin + p.slice(0, -1), 301);
+  const page = m === "GET" && siteOf(env).pages.find((x) => x.slug === p.slice(1));
+  if (page)
+    return new Response(renderPage(page, env, origin), { headers: { ...htmlHeaders(env), "cache-control": "public, max-age=300" } });
+  if (m === "GET" && p.length > 1 && p.endsWith("/") && PAGES.some((x) => x.slug === p.slice(1, -1))) return Response.redirect(origin + p.slice(0, -1), 301);
   if (m === "GET" && p === "/sitemap.xml") return new Response(sitemap(origin), { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" } });
   if (m === "GET" && p === "/robots.txt") return new Response(robots(origin), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
   if (m === "GET" && p === "/llms.txt") return new Response(llms(origin, env), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
@@ -618,9 +640,11 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return new Response(PASSES_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff" } });
   if (m === "GET" && LEGAL[p.slice(1)])
     return new Response(legalPage(p.slice(1), env, origin), { headers: { ...htmlHeaders(env), "cache-control": "public, max-age=3600" } });
-  if (m === "GET" && (p === "/vendor/ffmpeg-core.js" || p === "/vendor/ffmpeg-core.wasm")) return vendor(p.slice(8));
+  if (m === "GET" && p.startsWith("/vendor/") && Object.hasOwn(VENDOR, p.slice(8))) return vendor(p.slice(8));
   if (m === "GET" && p === "/ffworker.js")
     return new Response(FFWORKER, { headers: { "content-type": "text/javascript", "cache-control": "public, max-age=3600" } });
+  if (m === "GET" && p === "/imgworker.js")
+    return new Response(IMGWORKER, { headers: { "content-type": "text/javascript", "cache-control": "public, max-age=3600" } });
   if (m === "GET" && (p === "/favicon.svg" || p === "/favicon.ico"))
     return new Response(FAVICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=604800" } });
   if (m === "GET" && p === "/fonts.css") return fontCss(ctx);
