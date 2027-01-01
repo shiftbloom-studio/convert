@@ -20,10 +20,10 @@
   "homepage": "https://convert.shiftbloom.studio",
   "devDependencies": {
     "@cloudflare/privacypass-ts": "0.9.0",
-    "@cloudflare/workers-types": "^5.20261128.1",
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@types/node": "^26.6.12",
-    "typescript": "^7.0.2",
-    "wrangler": "^4.169.1"
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
   },
   "private": true,
   "type": "module",
