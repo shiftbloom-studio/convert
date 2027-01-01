@@ -4,12 +4,14 @@
 // and write AVIF (libaom). Both are served by our own Worker, so no third party sees the visitor.
 let heif = null, avif = null;
 const status = (text) => self.postMessage({ type: "status", status: text });
+// Marks a failed download, so the page doesn't blame the photo for it.
+async function load(text, url, options) {
+  status(text);
+  try { return await (await import(url)).default(options); } catch (e) { throw Object.assign(new Error(String((e && e.message) || e)), { load: true }); }
+}
 
 async function open(file) {
-  if (!heif) {
-    status("Loading the HEIC decoder, about 2 MB the first time …");
-    heif = await (await import("/vendor/libheif.mjs")).default();
-  }
+  heif = heif || await load("Loading the HEIC decoder, about 2 MB the first time …", "/vendor/libheif.mjs");
   status("Opening the photo …");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const decoder = new heif.HeifDecoder(), images = decoder.decode(bytes);
@@ -34,10 +36,7 @@ function wide(bytes) {
 }
 
 async function write({ data, w, h, quality }) {
-  if (!avif) {
-    status("Loading the AVIF encoder, about 3.5 MB the first time …");
-    avif = await (await import("/vendor/avif_enc.js")).default({ noInitialRun: true });
-  }
+  avif = avif || await load("Loading the AVIF encoder, about 3.5 MB the first time …", "/vendor/avif_enc.js", { noInitialRun: true });
   status("Writing AVIF in your browser …");
   const out = avif.encode(new Uint8Array(data), w, h, {
     quality, qualityAlpha: -1, speed: 8, subsample: 1, bitDepth: 8, lossless: false, denoiseLevel: 0, tileColsLog2: 0, tileRowsLog2: 0,
@@ -52,6 +51,6 @@ self.onmessage = async ({ data }) => {
     const out = data.file ? await open(data.file) : await write(data);
     self.postMessage({ type: "done", ...out }, [out.data]);
   } catch (e) {
-    self.postMessage({ type: "error", error: String((e && e.message) || e) });
+    self.postMessage({ type: "error", error: String((e && e.message) || e), load: !!(e && e.load) });
   }
 };

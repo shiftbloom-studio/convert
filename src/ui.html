@@ -350,6 +350,8 @@ __POSTHOG__
 <script>
 // Whether this copy also converts on Cloudflare, or everything happens in the browser (src/mode.ts).
 const CLOUD = __CLOUD__;
+// Passes only count on Cloudflare. Ones from an earlier visit go, so nothing stays in the browser's storage.
+if (!CLOUD) try { localStorage.removeItem("convert.passes.v1"); } catch {}
 const SITEKEY = "__SITEKEY__";
 const PRESET = __PRESET__;
 const $ = (s, r = document) => r.querySelector(s);
@@ -436,8 +438,8 @@ const LOCAL = {
   pngl: { ext: "png", type: "image/png", args: (o) => [...scale(o, -1), "-frames:v", "1"] },
   jpgl: { ext: "jpg", type: "image/jpeg", args: (o, it) => [...onWhite(o, it), "-frames:v", "1", "-q:v", String(Math.max(2, Math.round(31 - o.quality * 0.29)))] },
   webpl: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-frames:v", "1", "-c:v", "libwebp", "-quality", String(o.quality)] },
-  // An animated GIF stays animated as WebP.
-  webpa: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-c:v", "libwebp", "-quality", String(o.quality), "-loop", "0"] },
+  // An animated GIF stays animated as WebP. Plain libwebp would draw every frame on top of the last one.
+  webpa: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-c:v", "libwebp_anim", "-quality", String(o.quality), "-loop", "0"] },
   // Audio plus a still image as a video, for platforms that only take video. One frame per second
   // keeps the encode short; the picture fits inside 1920 px (or the max width) with even sides for H.264.
   // The cover goes to ffmpeg under a fixed name that matches its sniffed type, never the user's file name.
@@ -991,6 +993,7 @@ function inLine(l, it, job) {
   return Promise.race([l.last, stop]).finally(() => { it.stop = null; it.stopBtn.hidden = true; });
 }
 const MEMORY = "Your browser ran out of memory. Try a smaller file or a lower max width.";
+const NO_HELPER = "The converter for this format couldn't be loaded. Check your connection and try again.";
 
 // Videos Cloudflare can't take keep their row's target and are made by the matching one here.
 const LOCAL_FOR = { mp4: "mp4l", m4a: "m4al", jpg: "jpgl", png: "framel" };
@@ -1024,9 +1027,9 @@ const helper = (it, p, msg, give = []) => inLine(helpers, it, (worker, resolve, 
   worker.onmessage = ({ data }) => {
     if (data.type === "status") setP(it, p, data.status);
     else if (data.type === "done") resolve(data);
-    else failed(msg.file ? "This photo can't be opened, it may be damaged. Remove it or choose another one." : MEMORY, data.error);
+    else failed(data.load ? NO_HELPER : msg.file ? "This photo can't be opened, it may be damaged. Remove it or choose another one." : MEMORY, data.error);
   };
-  worker.onerror = (e) => failed(MEMORY, e.message);
+  worker.onerror = (e) => failed(e.message ? MEMORY : NO_HELPER, e.message); // no message: the worker itself didn't load
   worker.postMessage(msg, give);
 });
 
@@ -1255,7 +1258,7 @@ const makePdf = (rows) => { const run = () => makePdfNow(rows); return (fitq = f
 async function makePdfNow(rows) {
   const o = options(), limit = limitOf() || Infinity, t0 = Date.now();
   if (pdfRow) $(".x", pdfRow.el).click(); // an older PDF would look like the result of this attempt
-  const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" };
+  const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", ...(CLOUD && { where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" }) };
   track("conversion_started", ev);
   let now = rows[0], shots = [], pdf;
   const least = []; // bytes of each page at its smallest
@@ -1355,7 +1358,7 @@ async function convert(it) {
   if (!canGo(it)) return;
   it.state = "busy"; it.el.classList.remove("err", "blocked"); it.el.classList.add("busy"); it.sel.disabled = true; showFix(it, null); updateBar();
   const target = it.sel.value, list = modeOf(it), m = placeOf(it, list, target), limit = limitOf();
-  const ev = { kind: it.kind, from: /^[a-z0-9]{1,5}$/.test(it.ext) ? it.ext : "other", to: target, where: m }, t0 = Date.now();
+  const ev = { kind: it.kind, from: /^[a-z0-9]{1,5}$/.test(it.ext) ? it.ext : "other", to: target, ...(CLOUD && { where: m }) }, t0 = Date.now();
   track("conversion_started", ev);
   try {
     if (limit) await (it.kind === "image" ? fitImage(it, outOf(it, list, target), limit) : fitVideo(it, limit));
