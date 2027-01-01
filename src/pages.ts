@@ -47,8 +47,8 @@ export const UPDATED: Record<string, string> = {
 
 const FAQ: [question: string, answer: Copy][] = [
   ["Are my files stored?", {
-      cloud: "No. What Cloudflare converts goes up, is converted and comes back in one go, and no copy is kept. Everything else never leaves your browser. Save the result before you close the tab, because we can't send it to you again.",
-      browser: "No, they aren't even uploaded. Your browser converts them on your own device. Save the result before you close the tab, because we can't send it to you again.",
+      cloud: "No. What Cloudflare converts goes up, is converted and comes back in one go, and no copy is kept. Everything else never leaves your browser. Save the result before you close the tab, no copy is kept anywhere.",
+      browser: "No, they aren't even uploaded. Your browser converts them on your own device. Save the result before you close the tab, no copy is kept anywhere.",
     }],
   ["Which formats never leave my device?", {
       cloud: "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser, and so is every video that isn't an MP4 of up to a minute and 100 MB. PDFs from photos are put together there too, only HEIC photos may need Cloudflare to open them first. If you switch to “In your browser” before converting, images and short MP4s stay on your device as well.",
@@ -56,7 +56,7 @@ const FAQ: [question: string, answer: Copy][] = [
     }],
   ["How big can a file be?", {
       cloud: "On Cloudflare, images can be up to 20 MB and MP4 videos up to 100 MB and one minute long. In your browser there is no fixed limit, only the memory of your device.",
-      browser: "There is no fixed limit. convert works with the memory of your device, so a laptop takes bigger files than a phone.",
+      browser: "There is no fixed limit. convert works with the memory of your own device.",
     }],
   ["Do I need an account?", {
       cloud: "No. convert sets no cookies and doesn't know who you are. Before Cloudflare converts something, its Turnstile check makes sure that a person is clicking.",
@@ -128,7 +128,7 @@ const PAGES: PageCopy[] = [
     h2: "Why websites serve WebP",
     body: [
       "WebP is the format websites use to load faster. A WebP is often a third smaller than a comparable JPG. When you save one and want to reuse it in Word or a slide deck, that doesn't always work.",
-      "PNG is lossless. The new image looks exactly like the WebP, but it gets bigger, especially for photos. Transparent areas are kept. From an animated WebP you get the first frame as a still image.",
+      "PNG is lossless. The new image looks exactly like the WebP, but it gets bigger, especially for photos. Transparent areas are kept.",
       {
       cloud: "Cloudflare Images does the conversion. The image goes there, comes back as PNG and isn't stored anywhere. Each image can be up to 20 MB. If you need a smaller result, enter a maximum width and the aspect ratio stays the same. If you'd rather not upload the image at all, switch to “In your browser”, and the PNG is made on your own device.",
       browser: "Your browser does the conversion by itself and the image stays on your device. If you need a smaller result, enter a maximum width and the aspect ratio stays the same.",
@@ -221,7 +221,7 @@ const PAGES: PageCopy[] = [
     body: [
       "AVIF comes from the AV1 video codec and compresses photos much better than JPG and also better than WebP. All current browsers display it, on the iPhone since iOS 16.",
       {
-      cloud: "The price is computing time. Encoding AVIF takes longer than JPG, a few seconds for large photos. Cloudflare Images does that work for you and sends the result straight back without storing it. The quality setting controls the trade-off. For photos on websites 60 to 70 is often enough, because AVIF shows fewer blocky artefacts than JPG at low quality.",
+      cloud: "AVIF saves that space by looking at the picture much more closely than JPG does, so a large photo takes a few seconds. Cloudflare Images does that work for you and sends the result straight back without storing it. The quality setting controls the trade-off. For photos on websites 60 to 70 is often enough, because AVIF shows fewer blocky artefacts than JPG at low quality.",
       browser: "AVIF saves that space by looking at the picture much more closely than JPG does, so a large photo takes a few seconds. Your browser does it with an encoder it loads once, about 3.5 MB. The quality setting controls the trade-off. For photos on websites 60 to 70 is often enough, because AVIF shows fewer blocky artefacts than JPG at low quality.",
     },
       {

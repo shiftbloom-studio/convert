@@ -257,7 +257,7 @@ __POSTHOG__
     <!--cloud--><fieldset class="mode">
       <legend class="label">Where to convert</legend>
       <label><input type="radio" name="mode" value="cloud" checked><span><b>On Cloudflare</b><small>Faster. Files get uploaded, converted and sent straight back. Nothing is stored.</small></span></label>
-      <label><input type="radio" name="mode" value="local"><span><b>In your browser</b><small>Slower, but nothing leaves your device.</small></span></label>
+      <label><input type="radio" name="mode" value="local"><span><b>In your browser</b><small>Your files stay on your device.</small></span></label>
     </fieldset><!--/cloud-->
     <div class="row2">
       <div class="opts">
@@ -297,8 +297,8 @@ __POSTHOG__
       <div>
         <span class="glabel">03 · your browser</span>
         <h3>Everything else</h3>
-        <p>ffmpeg.wasm runs inside this tab. Nothing gets uploaded, which also means your laptop does the work.</p>
-        <ul><li>MOV, longer videos, WebM, GIF, MP3, WAV, OGG, PDF</li><li>as big as your memory allows</li></ul>
+        <p>ffmpeg.wasm runs inside this tab, on your own device. Nothing gets uploaded.</p>
+        <ul><li>MOV, longer videos, WebM, GIF, MP3, WAV, OGG, PDF</li><li>no fixed size limit</li></ul>
       </div>
     </div><!--/cloud-->
     <!--browser--><h2>Where your file goes</h2>
@@ -319,7 +319,7 @@ __POSTHOG__
         <span class="glabel">03 · your browser</span>
         <h3>Audio and PDFs</h3>
         <p>ffmpeg also takes care of sound. PDFs from photos are put together by this page.</p>
-        <ul><li>MP3, WAV, OGG, M4A, PDF</li><li>as big as your memory allows</li></ul>
+        <ul><li>MP3, WAV, OGG, M4A, PDF</li><li>no fixed size limit</li></ul>
       </div>
     </div><!--/browser-->
   </section>
