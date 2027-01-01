@@ -5,6 +5,8 @@ All notable changes to this project are listed here.
 ## Unreleased
 
 ### Changed
+- `CLOUD_CONVERSION` set to `off` turns conversion on Cloudflare off: the Worker only serves the site, every file is converted in the browser, and pages, FAQ, privacy policy and `llms.txt` say so. Without it nothing changes.
+- PNG, JPG and WebP in the browser are made by the browser itself and no longer load ffmpeg first. Colors of photos in Display P3 stay right.
 - Files are no longer stored. Short MP4s are converted in a single request, like images, and the result goes straight back to the browser.
 - Videos Cloudflare can't take that way (longer than a minute, over 100 MB or not an MP4) are converted in the browser on their own, also with "On Cloudflare" selected.
 - Daily counters moved from D1 to a Durable Object and are deleted the next day.
@@ -13,6 +15,9 @@ All notable changes to this project are listed here.
 - Conversion through Cloudflare Stream, the Workflow, the R2 bucket, the D1 database and the hourly cleanup. The README says what to delete when you update.
 
 ### Added
+- HEIC photos open and AVIF images are made in every browser, without Cloudflare.
+- An animated GIF stays animated when it becomes a WebP in the browser.
+- M4A from videos in the browser.
 - Size limit for photos and videos ("Must be under"): JPG, WebP, PNG and MP4 are made to fit in the browser. A limit that can't be met is refused with a reason, and a file that already fits only loses its metadata.
 - Conversions in the browser and videos on their way through Cloudflare can be stopped, and long videos say beforehand that they take a while.
 - The page `/compress-to-size`.

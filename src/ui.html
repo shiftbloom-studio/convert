@@ -235,7 +235,7 @@ __POSTHOG__
 <main>
   <section class="hero">
     <div>
-      <div class="label red">nothing is stored</div>
+      <!--cloud--><div class="label red">nothing is stored</div><!--/cloud--><!--browser--><div class="label red">nothing gets uploaded</div><!--/browser-->
       <h1>__H1__</h1>
       <p>__LEAD__</p>
     </div>
@@ -247,18 +247,18 @@ __POSTHOG__
     <p>or pick them from a folder. Several at once is fine.</p>
     <span class="btn primary pick">Choose files</span>
     <div class="formats"><span class="label">opens</span><span class="fmts">png jpg webp avif heic mp4 mov webm mkv mp3 wav flac</span></div>
-    <p class="limits">on cloudflare: images up to 20 mb, mp4 up to 100 mb and 1 min. everything else is limited by your device's memory.</p>
+    <p class="limits"><!--cloud-->on cloudflare: images up to 20 mb, mp4 up to 100 mb and 1 min. everything else is limited by your device's memory.<!--/cloud--><!--browser-->everything is converted in this tab, with no upload and no fixed size limit.<!--/browser--></p>
     <input type="file" id="file" aria-label="Choose files" multiple hidden accept="image/*,video/*,audio/*,.mkv,.mov,.heic,.heif">
   </div>
 
   <div class="list" id="list"></div>
 
   <div class="bar" id="bar" hidden>
-    <fieldset class="mode">
+    <!--cloud--><fieldset class="mode">
       <legend class="label">Where to convert</legend>
       <label><input type="radio" name="mode" value="cloud" checked><span><b>On Cloudflare</b><small>Faster. Files get uploaded, converted and sent straight back. Nothing is stored.</small></span></label>
-      <label><input type="radio" name="mode" value="local"><span><b>In your browser</b><small>Slower, but nothing leaves your device.</small></span></label>
-    </fieldset>
+      <label><input type="radio" name="mode" value="local"><span><b>In your browser</b><small>Your files stay on your device.</small></span></label>
+    </fieldset><!--/cloud-->
     <div class="row2">
       <div class="opts">
         <label class="field" id="f-quality"><span class="label">Quality</span><input type="number" id="quality" min="1" max="100" value="85"></label>
@@ -272,15 +272,15 @@ __POSTHOG__
         <button class="btn primary" id="go">Convert</button>
       </div>
     </div>
-    <div id="ts"></div>
+    <!--cloud--><div id="ts"></div><!--/cloud-->
   </div>
-  <p class="quota" id="quota" hidden></p>
-  <p class="quota" id="passes" hidden></p>
+  <!--cloud--><p class="quota" id="quota" hidden></p>
+  <p class="quota" id="passes" hidden></p><!--/cloud-->
 
   __ARTICLE__
 
   <section class="how">
-    <h2>Where your file goes</h2>
+    <!--cloud--><h2>Where your file goes</h2>
     <div class="cols">
       <div>
         <span class="glabel">01 · cloudflare</span>
@@ -297,10 +297,31 @@ __POSTHOG__
       <div>
         <span class="glabel">03 · your browser</span>
         <h3>Everything else</h3>
-        <p>ffmpeg.wasm runs inside this tab. Nothing gets uploaded, which also means your laptop does the work.</p>
-        <ul><li>MOV, longer videos, WebM, GIF, MP3, WAV, OGG, PDF</li><li>as big as your memory allows</li></ul>
+        <p>ffmpeg.wasm runs inside this tab, on your own device. Nothing gets uploaded.</p>
+        <ul><li>MOV, longer videos, WebM, GIF, MP3, WAV, OGG, PDF</li><li>no fixed size limit</li></ul>
       </div>
-    </div>
+    </div><!--/cloud-->
+    <!--browser--><h2>Where your file goes</h2>
+    <div class="cols">
+      <div>
+        <span class="glabel">01 · your browser</span>
+        <h3>Images</h3>
+        <p>Your browser opens the picture and saves it in the new format. You set the quality and a maximum width.</p>
+        <ul><li>HEIC, PNG, JPG, WebP, AVIF, GIF</li><li>HEIC and AVIF load a small helper once, 2 to 4 MB</li></ul>
+      </div>
+      <div>
+        <span class="glabel">02 · your browser</span>
+        <h3>Videos</h3>
+        <p>ffmpeg.wasm runs inside this tab and encodes the video on your own device.</p>
+        <ul><li>MP4, WebM, GIF, still frames</li><li>ffmpeg loads once, about 30 MB</li></ul>
+      </div>
+      <div>
+        <span class="glabel">03 · your browser</span>
+        <h3>Audio and PDFs</h3>
+        <p>ffmpeg also takes care of sound. PDFs from photos are put together by this page.</p>
+        <ul><li>MP3, WAV, OGG, M4A, PDF</li><li>no fixed size limit</li></ul>
+      </div>
+    </div><!--/browser-->
   </section>
 
   <section class="faq">
@@ -321,12 +342,16 @@ __POSTHOG__
 
 <footer>
   <p>Made by <a href="https://shiftbloom.studio" rel="noopener">shiftbloom studio</a> in Hamburg. every commit helps something bloom<span class="seed">.</span></p>
-  <p>Your files are never stored.</p>
+  <p><!--cloud-->Your files are never stored.<!--/cloud--><!--browser-->Your files never leave your device.<!--/browser--></p>
   <nav class="legal" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/datenschutz" hreflang="de" lang="de">Datenschutz</a><a href="/imprint">Imprint</a><a href="/impressum" hreflang="de" lang="de">Impressum</a></nav>
 </footer>
 
-<script src="/passes.js"></script>
+<!--cloud--><script src="/passes.js"></script><!--/cloud-->
 <script>
+// Whether this copy also converts on Cloudflare, or everything happens in the browser (src/mode.ts).
+const CLOUD = __CLOUD__;
+// Passes only count on Cloudflare. Ones from an earlier visit go, so nothing stays in the browser's storage.
+if (!CLOUD) try { localStorage.removeItem("convert.passes.v1"); } catch {}
 const SITEKEY = "__SITEKEY__";
 const PRESET = __PRESET__;
 const $ = (s, r = document) => r.querySelector(s);
@@ -384,11 +409,11 @@ function scatter(el) {
 const T = {
   image: {
     cloud: [["webp", "WebP", "webp"], ["avif", "AVIF", "avif"], ["png", "PNG", "png"], ["jpeg", "JPG", "jpg"], ["pdf", "PDF", "pdf", "local"]],
-    local: [["webpl", "WebP", "webp"], ["pngl", "PNG", "png"], ["jpgl", "JPG", "jpg"], ["pdf", "PDF", "pdf"]],
+    local: [["webpl", "WebP", "webp"], ["pngl", "PNG", "png"], ["jpgl", "JPG", "jpg"], ["avifl", "AVIF", "avif"], ["pdf", "PDF", "pdf"]],
   },
   video: {
     cloud: [["mp4", "MP4 (H.264)", "mp4"], ["m4a", "M4A audio", "m4a"], ["mp3", "MP3 audio", "mp3", "local"], ["jpg", "Still frame (JPG)", "stilljpg"], ["png", "Still frame (PNG)", "stillpng"]],
-    local: [["mp4l", "MP4 (H.264)", "mp4"], ["webm", "WebM", "webm"], ["gif", "GIF", "gif"], ["mp3", "MP3 audio", "mp3"], ["jpgl", "Still frame (JPG)", "stilljpg"], ["framel", "Still frame (PNG)", "stillpng"]],
+    local: [["mp4l", "MP4 (H.264)", "mp4"], ["webm", "WebM", "webm"], ["gif", "GIF", "gif"], ["mp3", "MP3 audio", "mp3"], ["m4al", "M4A audio", "m4a"], ["jpgl", "Still frame (JPG)", "stilljpg"], ["framel", "Still frame (PNG)", "stillpng"]],
   },
   audio: { cloud: [], local: [["mp3", "MP3", "mp3"], ["wav", "WAV", "wav"], ["ogg", "OGG", "ogg"], ["m4al", "M4A", "m4a"], ["cover", "MP4 with a cover", "mp4"]] },
 };
@@ -413,6 +438,8 @@ const LOCAL = {
   pngl: { ext: "png", type: "image/png", args: (o) => [...scale(o, -1), "-frames:v", "1"] },
   jpgl: { ext: "jpg", type: "image/jpeg", args: (o, it) => [...onWhite(o, it), "-frames:v", "1", "-q:v", String(Math.max(2, Math.round(31 - o.quality * 0.29)))] },
   webpl: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-frames:v", "1", "-c:v", "libwebp", "-quality", String(o.quality)] },
+  // An animated GIF stays animated as WebP. Plain libwebp would draw every frame on top of the last one.
+  webpa: { ext: "webp", type: "image/webp", args: (o) => [...scale(o, -1), "-c:v", "libwebp_anim", "-quality", String(o.quality), "-loop", "0"] },
   // Audio plus a still image as a video, for platforms that only take video. One frame per second
   // keeps the encode short; the picture fits inside 1920 px (or the max width) with even sides for H.264.
   // The cover goes to ffmpeg under a fixed name that matches its sniffed type, never the user's file name.
@@ -428,8 +455,8 @@ const LOCAL = {
 };
 
 const items = [];
-let globalMode = PRESET && PRESET.mode === "local" ? "local" : "cloud";
-document.querySelector(`input[name=mode][value=${globalMode}]`).checked = true;
+let globalMode = !CLOUD || (PRESET && PRESET.mode === "local") ? "local" : "cloud";
+if (CLOUD) document.querySelector(`input[name=mode][value=${globalMode}]`).checked = true;
 if (PRESET && PRESET.limitMB) $("#limit").value = PRESET.limitMB;
 
 // ---- Size limit. 1 MB counts as 1,000,000 bytes here, the smaller of the two common readings, so a
@@ -438,7 +465,7 @@ const limitOf = () => { const f = $("#limit"); return f.validity.badInput ? NaN 
 const sizeUp = (b) => b >= 1e6 ? Math.ceil(b / 1e5) / 10 + " MB" : Math.ceil(b / 1000) + " KB";
 const FIT = { image: ["jpg", "webp", "png", "pdf"], video: ["mp4"], audio: [] };
 const fits = (it, m, t) => FIT[it.kind].includes(outOf(it, m, t));
-// A HEIC only this browser can't open. Safari can, and then the thumbnail has already loaded.
+// A HEIC this browser can't open by itself. Safari can, and then the thumbnail has already loaded.
 const isHeic = (it) => ["heic", "heif"].includes(it.ext) && !it.opens;
 // How a video of this length gets under a limit: bitrates in bits per second. need is the smallest limit
 // that still leaves a watchable picture.
@@ -461,7 +488,7 @@ const kindOf = (f) => {
 };
 // Cloudflare converts short MP4s only, everything else would need a place to store it. Same rule as mediaTakes in engine.ts.
 const cloudTakes = (it) => it.kind !== "video" || (isMp4(it.file) && it.file.size <= LIM.mp4 && it.duration > 0 && it.duration <= LIM.mp4Seconds);
-const modeOf = (it, m = it.mode || globalMode) => (T[it.kind][m].length ? m : m === "cloud" ? "local" : "cloud");
+const modeOf = (it, m = it.mode || globalMode) => (!CLOUD ? "local" : T[it.kind][m].length ? m : m === "cloud" ? "local" : "cloud");
 // Where a target really runs: the row's place, unless only the browser can make the target or take the video.
 // With a size limit, and for a PDF, the browser does the work; only HEIC has to be opened on Cloudflare first.
 const placeOf = (it, m = modeOf(it), t = it.sel.value) => t === "pdf" || (limitOf() && fits(it, m, t)) ? (isHeic(it) ? m : "local") : ((T[it.kind][m].find((o) => o[0] === t) || [])[3]) || (m === "cloud" && !cloudTakes(it) ? "local" : m);
@@ -494,22 +521,20 @@ function check(it, m = modeOf(it), t = it.sel.value) {
       if (!videoPlan(limit, { ...v, sound: false }).ok) return { block: 1, msg: tooLong(it.duration, videoPlan(limit, v).need) };
     }
   }
+  const gif = it.ext === "gif" && it.kind === "image" && outOf(it, m, t);
   const moved = m === "cloud" && !limit && !((T[it.kind][m].find((o) => o[0] === t) || [])[3]) && !cloudTakes(it);
   m = placeOf(it, m, t);
-  const f = it.file, mb = Math.round(f.size / MB), unreadable = limit || t === "pdf" ? isHeic(it) : ["heic", "heif", "avif"].includes(it.ext);
+  const f = it.file;
   if (t === "cover") {
     if (it.duration > LIM.coverSeconds) return { block: 1, msg: `This track is ${Math.round(it.duration / 60)} minutes long. Cover videos stop at 2 hours.` };
     if (!it.cover) return { block: 1, msg: it.coverMsg || "Choose a cover image: JPG, PNG or WebP." };
   }
   if (m === "cloud") {
     if (it.kind === "image" && f.size > LIM.image)
-      return unreadable ? { block: 1, msg: `This image is ${fmtSize(f.size)}. Cloudflare takes up to 20 MB.` }
-        : { block: 1, msg: `This image is ${fmtSize(f.size)}. Cloudflare takes up to 20 MB.`, fix: "local" };
+      return { block: 1, msg: `This image is ${fmtSize(f.size)}. Cloudflare takes up to 20 MB.`, fix: "local" };
   } else {
-    if (it.kind === "image" && unreadable)
-      return f.size <= LIM.image ? { block: 1, msg: `Your browser can't read ${it.ext.toUpperCase()}. Cloudflare can, and it doesn't keep the image.`, fix: "cloud" }
-        : { block: 1, msg: `Your browser can't read ${it.ext.toUpperCase()}, and at ${mb} MB it is too big for Cloudflare. Export it as JPG first.` };
     if (limit && it.ext === "gif") return { msg: "With a size limit only the first frame is kept." };
+    if (gif && gif !== "webp") return { msg: "Only the first frame is kept. Pick WebP to keep an animation." };
     if (f.size > LIM.phone && matchMedia("(pointer: coarse)").matches) return { msg: "Phones often run out of memory above 200 MB, a computer is safer for this one." };
     if (it.kind === "video" && ["mp4", "webm", "gif"].includes(outOf(it, modeOf(it), t)) && !(limit && f.size <= limit) && (it.duration > 20 || (!it.duration && f.size > 20 * MB)))
       return { msg: (moved ? CLOUD_ONLY + " " : "") + "Your browser may need several times the length of this video. You can stop it at any time." };
@@ -724,7 +749,7 @@ function updateBar() {
   $("#f-limit").hidden = !limitOf() && !Number.isNaN(limitOf()) && !live.some((i) => i.kind !== "audio");
   $("#f-mute").hidden = !live.some((i) => i.kind === "video");
   $("#all").hidden = items.filter((i) => i.state === "done").length < 2;
-  $("#quota").hidden = !$("#quota").textContent || !live.some((i) => placeOf(i) === "cloud");
+  if (CLOUD) $("#quota").hidden = !$("#quota").textContent || !live.some((i) => placeOf(i) === "cloud");
   document.body.classList.toggle("busy", items.some((i) => i.state === "busy"));
 }
 // Swaps a photo with the next one in the PDF, above or below.
@@ -739,6 +764,7 @@ function movePage(it, d, b) {
 }
 let quotaLeft = null;
 async function loadQuota() {
+  if (!CLOUD) return;
   try {
     const q = await (await fetch("/api/quota", { cache: "no-store" })).json();
     quotaLeft = q;
@@ -785,7 +811,7 @@ function retryWithPass(status, j, kind, hadPass) {
   if (status === 401 && j.code === "pass") return convertPasses.take();
   return null;
 }
-if (new URLSearchParams(location.search).has("passes")) {
+if (CLOUD && new URLSearchParams(location.search).has("passes")) {
   history.replaceState(null, "", location.pathname);
   fetch("/api/quota", { cache: "no-store" }).then((r) => r.json()).then((q) => { quotaLeft = q; if (q.passes) getPasses(); }).catch(() => {});
 }
@@ -794,6 +820,7 @@ const actionsOf = (it) => [it.sel, it.stopBtn, $(".x", it.el)];
 function fail(it, e, m) {
   it.state = "error"; it.el.classList.remove("busy"); it.el.classList.add("err"); it.sel.disabled = false;
   setP(it, 1); setStatus(it, e.message || String(e), e.detail || "");
+  if (!CLOUD) return updateBar();
   // Offer the other place when it can take this file.
   const other = m === "cloud" ? "local" : "cloud";
   const alt = T[it.kind][other].find((o) => o[2] === outOf(it, m, it.sel.value)) || T[it.kind][other][0];
@@ -945,22 +972,42 @@ async function convertVideoCloud(it, target) {
   finish(it, URL.createObjectURL(x.response), outName(it, target), x.response.size);
 }
 
-let ffw = null, ffq = Promise.resolve();
 const outName = (it, e) => it.file.name.replace(/\.[^.]+$/, "") + "." + e;
+// A web worker runs one job at a time and can't be interrupted, so stopping a running job ends its worker.
+// A waiting one just never starts.
+const line = (start) => ({ start, worker: null, last: Promise.resolve() });
+const end = (l) => { if (l.worker) l.worker.terminate(); l.worker = null; };
+function inLine(l, it, job) {
+  let stopped = false, abort = null;
+  const run = () => stopped ? null : new Promise((resolve, reject) => { abort = reject; l.worker = l.worker || l.start(); job(l.worker, resolve, reject); });
+  l.last = l.last.then(run, run);
+  const stop = new Promise((_, reject) => {
+    it.stop = () => {
+      const e = Object.assign(E("Stopped."), { stopped: true });
+      stopped = true;
+      if (abort) { end(l); abort(e); }
+      reject(e);
+    };
+  });
+  it.stopBtn.hidden = false;
+  return Promise.race([l.last, stop]).finally(() => { it.stop = null; it.stopBtn.hidden = true; });
+}
+const MEMORY = "Your browser ran out of memory. Try a smaller file or a lower max width.";
+const NO_HELPER = "The converter for this format couldn't be loaded. Check your connection and try again.";
+
 // Videos Cloudflare can't take keep their row's target and are made by the matching one here.
 const LOCAL_FOR = { mp4: "mp4l", m4a: "m4al", jpg: "jpgl", png: "framel" };
 async function convertLocal(it, target) {
+  if (it.kind === "image") return convertPicture(it, outOf(it, modeOf(it), target));
   if (it.kind === "video") target = LOCAL_FOR[target] || target;
   const blob = await ffmpeg(it, target, LOCAL[target]);
   finish(it, URL.createObjectURL(blob), outName(it, LOCAL[target].ext), blob.size);
 }
+const ffmpegs = line(() => new Worker("/ffworker.js"));
 function ffmpeg(it, target, spec, label = "In your browser", onLog) {
   setP(it, 0.01, "Waiting for the browser");
-  let stopped = false, abort = null;
-  const run = () => stopped ? null : new Promise((resolve, reject) => {
-    abort = reject;
-    ffw = ffw || new Worker("/ffworker.js");
-    ffw.onmessage = ({ data }) => {
+  return inLine(ffmpegs, it, (worker, resolve, reject) => {
+    worker.onmessage = ({ data }) => {
       if (data.type === "status") setP(it, 0.02, data.status);
       else if (data.type === "progress") setP(it, data.progress, label + " · " + pct(data.progress));
       else if (data.type === "log") onLog && onLog(data.message);
@@ -969,21 +1016,72 @@ function ffmpeg(it, target, spec, label = "In your browser", onLog) {
         ? E(target === "cover" ? "This file has no sound ffmpeg can read." : "This video has no sound to save.", data.error)
         : E("Something went wrong. Try again in a moment.", data.error));
     };
-    ffw.onerror = (e) => { ffw = null; reject(E("Your browser ran out of memory. Try a smaller file or a lower max width.", e.message)); };
-    ffw.postMessage({ id: 1, file: it.file, extra: spec.extra ? spec.extra(it) : [], args: spec.args(options(), it), outName: "out." + spec.ext });
+    worker.onerror = (e) => { end(ffmpegs); reject(E(MEMORY, e.message)); };
+    worker.postMessage({ id: 1, file: spec.file || it.file, extra: spec.extra ? spec.extra(it) : [], args: spec.args(options(), it), outName: "out." + spec.ext });
   });
-  ffq = ffq.then(run, run); // ffmpeg.wasm runs one job at a time
-  // ffmpeg can't be interrupted, so stopping a running job ends its worker. A waiting one just never starts.
-  const stop = new Promise((_, reject) => {
-    it.stop = () => {
-      const e = Object.assign(E("Stopped."), { stopped: true });
-      stopped = true;
-      if (abort) { if (ffw) ffw.terminate(); ffw = null; abort(e); }
-      reject(e);
-    };
-  });
-  it.stopBtn.hidden = false;
-  return Promise.race([ffq, stop]).finally(() => { it.stop = null; it.stopBtn.hidden = true; });
+}
+// Opens HEIC photos and writes AVIF (src/imgworker.js.txt).
+const helpers = line(() => new Worker("/imgworker.js", { type: "module" }));
+const helper = (it, p, msg, give = []) => inLine(helpers, it, (worker, resolve, reject) => {
+  const failed = (text, detail) => { end(helpers); reject(E(text, detail)); }; // a fresh worker for the next one
+  worker.onmessage = ({ data }) => {
+    if (data.type === "status") setP(it, p, data.status);
+    else if (data.type === "done") resolve(data);
+    else failed(data.load ? NO_HELPER : msg.file ? "This photo can't be opened, it may be damaged. Remove it or choose another one." : MEMORY, data.error);
+  };
+  worker.onerror = (e) => failed(e.message ? MEMORY : NO_HELPER, e.message); // no message: the worker itself didn't load
+  worker.postMessage(msg, give);
+});
+
+// ---- Images in the browser. The browser draws and saves them itself, without ffmpeg's 30 MB.
+async function isHeif(file) {
+  const b = new Uint8Array(await file.slice(4, 12).arrayBuffer());
+  return /^ftyp(hei[cxms]|hev[cx]|mif1|msf1)$/.test(String.fromCharCode(...b));
+}
+async function heicPicture(it) {
+  const { data, w, h, wide } = await helper(it, 0.3, { file: it.file });
+  return createImageBitmap(new ImageData(new Uint8ClampedArray(data), w, h, wide ? { colorSpace: "display-p3" } : {}));
+}
+// Some browsers hand websites random pixels instead of what they drew, as a protection against tracking.
+function canvasWorks() {
+  const c = document.createElement("canvas").getContext("2d");
+  if (!c) return false;
+  c.fillStyle = "#ff2e52"; c.fillRect(0, 0, 16, 16);
+  return c.getImageData(0, 0, 16, 16).data.every((v, i) => Math.abs(v - [255, 46, 82, 255][i % 4]) < 9);
+}
+// Phones draw nothing at all on a canvas that is too big for them.
+function canvasFits(w, h) {
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const c = canvas.getContext("2d");
+  if (c) c.fillRect(w - 1, h - 1, 1, 1);
+  let ok = false;
+  try { ok = c.getImageData(w - 1, h - 1, 1, 1).data[3] > 0; } catch {}
+  canvas.width = canvas.height = 0;
+  return ok;
+}
+const KEYS = { jpg: "jpgl", png: "pngl", webp: "webpl" };
+const convertPicture = (it, e) => { setP(it, 0.01, "Waiting for its turn"); const run = () => convertPictureNow(it, e); return (fitq = fitq.then(run, run)); };
+async function convertPictureNow(it, e) {
+  const o = options(), viaFfmpeg = async (key) => { const blob = await ffmpeg(it, key, LOCAL[key]); finish(it, URL.createObjectURL(blob), outName(it, e), blob.size); };
+  if (it.ext === "gif" && e === "webp") return viaFfmpeg("webpa");
+  if (!canvasWorks() && KEYS[e] && !(await isHeif(it.file)) && it.ext !== "avif") return viaFfmpeg(KEYS[e]);
+  const label = "Converting in your browser …", pic = await openImage(it, label);
+  // What a canvas can't save: AVIF nowhere, WebP in Safari.
+  const save = async (canvas, c, q) => {
+    if (e === "avif") {
+      const { width: w, height: h } = canvas, { buffer } = c.getImageData(0, 0, w, h).data;
+      return new Blob([(await helper(it, 0.85, { data: buffer, w, h, quality: q }, [buffer])).data], { type: IMAGE.avif });
+    }
+    const blob = await new Promise((r) => canvas.toBlob(r, IMAGE[e], q / 100));
+    if (e !== "webp" || !blob || blob.type === IMAGE.webp) return blob;
+    return ffmpeg(it, "webpl", { ...LOCAL.webpl, file: new File([blob], "picture.png"), args: () => LOCAL.webpl.args({ quality: q }) });
+  };
+  try {
+    const k = o.width ? Math.min(1, o.width / pic.width) : 1;
+    const { blob, w, h } = await squeeze(pic, e, Infinity, { quality: o.quality, k, least: 1, save, full: true });
+    finish(it, URL.createObjectURL(blob), outName(it, e), blob.size, w < Math.round(pic.width * k) ? `This device can't draw the full picture, so it is ${w} × ${h} px now.` : undefined);
+  } finally { pic.close(); }
 }
 
 // ---- Making a file fit the size limit. A result over the limit is an error, never a download.
@@ -1052,15 +1150,20 @@ async function withoutMetadata(file) {
 }
 let fitq = Promise.resolve();
 const fitImage = (...a) => { const run = () => fitImageNow(...a); return (fitq = fitq.then(run, run)); }; // one at a time, large photos fill a phone's memory
-const IMAGE = { jpg: "image/jpeg", webp: "image/webp", png: "image/png" };
+const IMAGE = { jpg: "image/jpeg", webp: "image/webp", png: "image/png", avif: "image/avif" };
 async function openImage(it, label) {
-  const file = isHeic(it) ? (await cloudImage(it, "jpeg", { ...options(), quality: 95 })).blob : it.file;
+  const file = isHeic(it) && placeOf(it) === "cloud" ? (await cloudImage(it, "jpeg", { ...options(), quality: 95 })).blob : it.file;
   setP(it, 0.8, label);
-  // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
-  return createImageBitmap(file).catch(async () => createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl).catch((e) => {
-    // ffmpeg ran and gave up on the file, so another try ends the same way.
-    throw /^ffmpeg exit code|^ErrnoError|FS error/.test(e.detail) ? E("This file can't be opened, it may be damaged. Remove it or choose another one.", e.detail) : e;
-  })));
+  const pic = await createImageBitmap(file).catch(async () => {
+    if (await isHeif(file)) return heicPicture(it);
+    // What the browser can't open itself (TIFF for one) takes a detour through ffmpeg.
+    return createImageBitmap(await ffmpeg(it, "pngl", LOCAL.pngl).catch((e) => {
+      // ffmpeg ran and gave up on the file, so another try ends the same way.
+      throw /^ffmpeg exit code|^ErrnoError|FS error/.test(e.detail) ? E("This file can't be opened, it may be damaged. Remove it or choose another one.", e.detail) : e;
+    }));
+  });
+  setP(it, 0.8, label);
+  return pic;
 }
 async function fitImageNow(it, e, limit) {
   const o = options(), pic = await openImage(it, "Fitting in your browser …");
@@ -1074,8 +1177,10 @@ async function fitImageNow(it, e, limit) {
   } finally { pic.close(); }
 }
 // Draws a picture at scale k and saves it under the limit. least is the longest side it may shrink to.
-// With settle, the smallest version comes back when even that is over the limit.
-async function squeeze(pic, e, limit, { quality, k, least, settle }) {
+// With settle, the smallest version comes back when even that is over the limit. save replaces the canvas' own way
+// to make a file, and full asks for every pixel where the device can draw them.
+async function squeeze(pic, e, limit, { quality, k, least, settle, save, full }) {
+  if (!canvasWorks()) throw E("Your browser scrambles pictures that websites draw, to protect you from tracking. Allow it for this page or use another browser.");
   const type = IMAGE[e], canvas = document.createElement("canvas"), long = Math.max(pic.width, pic.height);
   const draw = async (k, q) => {
     canvas.width = Math.max(1, Math.round(pic.width * k)); canvas.height = Math.max(1, Math.round(pic.height * k));
@@ -1084,14 +1189,15 @@ async function squeeze(pic, e, limit, { quality, k, least, settle }) {
     c.imageSmoothingQuality = "high";
     if (e === "jpg") { c.fillStyle = "#fff"; c.fillRect(0, 0, canvas.width, canvas.height); }
     c.drawImage(pic, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((r) => canvas.toBlob(r, type, q / 100));
+    const blob = save ? await save(canvas, c, q) : await new Promise((r) => canvas.toBlob(r, type, q / 100));
     if (!blob) throw E("Your browser ran out of memory. Try a lower max width.");
     if (blob.type !== type) throw E(`This browser can't save ${e === "webp" ? "WebP" : "this format"}. Pick JPG.`);
     return { blob, q, w: canvas.width, h: canvas.height };
   };
   try {
-    // iPhones draw nothing on a canvas above 16.7 megapixels.
-    const area = matchMedia("(pointer: coarse)").matches ? Math.sqrt(16.7e6 / (pic.width * pic.height)) : 1;
+    // Older iPhones draw nothing on a canvas above 16.7 megapixels.
+    const phone = matchMedia("(pointer: coarse)").matches && !(full && canvasFits(Math.round(pic.width * k), Math.round(pic.height * k)));
+    const area = phone ? Math.sqrt(16.7e6 / (pic.width * pic.height)) : 1;
     k = Math.min(1, area, k);
     const min = Math.min(k, least / long), floor = Math.min(60, quality);
     let best = await draw(k, quality);
@@ -1152,7 +1258,7 @@ const makePdf = (rows) => { const run = () => makePdfNow(rows); return (fitq = f
 async function makePdfNow(rows) {
   const o = options(), limit = limitOf() || Infinity, t0 = Date.now();
   if (pdfRow) $(".x", pdfRow.el).click(); // an older PDF would look like the result of this attempt
-  const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" };
+  const ev = { kind: "image", from: /^[a-z0-9]{1,5}$/.test(rows[0].ext) ? rows[0].ext : "other", to: "pdf", ...(CLOUD && { where: rows.some((i) => placeOf(i) === "cloud") ? "cloud" : "local" }) };
   track("conversion_started", ev);
   let now = rows[0], shots = [], pdf;
   const least = []; // bytes of each page at its smallest
@@ -1252,7 +1358,7 @@ async function convert(it) {
   if (!canGo(it)) return;
   it.state = "busy"; it.el.classList.remove("err", "blocked"); it.el.classList.add("busy"); it.sel.disabled = true; showFix(it, null); updateBar();
   const target = it.sel.value, list = modeOf(it), m = placeOf(it, list, target), limit = limitOf();
-  const ev = { kind: it.kind, from: /^[a-z0-9]{1,5}$/.test(it.ext) ? it.ext : "other", to: target, where: m }, t0 = Date.now();
+  const ev = { kind: it.kind, from: /^[a-z0-9]{1,5}$/.test(it.ext) ? it.ext : "other", to: target, ...(CLOUD && { where: m }) }, t0 = Date.now();
   track("conversion_started", ev);
   try {
     if (limit) await (it.kind === "image" ? fitImage(it, outOf(it, list, target), limit) : fitVideo(it, limit));

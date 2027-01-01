@@ -16,6 +16,8 @@ export interface Env extends PostHogEnv {
   IMG_LIMIT: RateLimit;
   JOB_LIMIT: RateLimit;
 
+  /** "off": the Worker only serves the site and every file is converted in the browser (src/mode.ts). */
+  CLOUD_CONVERSION?: string;
   TURNSTILE_SITEKEY: string;
   TURNSTILE_SECRET: string;
   IMAGE_DAILY_PER_IP: string;

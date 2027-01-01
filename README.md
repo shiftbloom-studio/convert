@@ -1,22 +1,25 @@
 # convert.
 
-convert turns the file you have into the file you need. Images and short MP4s are converted on their way through Cloudflare. Everything else runs through ffmpeg.wasm in the browser and never leaves the visitor's machine. No file is stored, neither before nor after the conversion.
+convert turns the file you have into the file you need, right in the browser. Files never leave the visitor's machine. A copy you host yourself can also convert images and short MP4s on their way through Cloudflare. No file is stored, neither before nor after the conversion.
 
 **Live:** [convert.shiftbloom.studio](https://convert.shiftbloom.studio), free and without an account · **License:** MIT
 
-Before converting, people choose where it happens. "On Cloudflare" is faster and uploads the file. "In your browser" is slower and keeps the file on the device. Each row in the list shows which of the two it will use, and limits are checked before anything is uploaded.
+The variable `CLOUD_CONVERSION` decides what a copy offers:
+
+- `off`, as on convert.shiftbloom.studio: the Worker only serves the site, and every file is converted in the browser.
+- anything else, and the default in `wrangler.jsonc`: people choose before converting. "On Cloudflare" is faster and uploads the file, "In your browser" keeps it on the device. Each row in the list shows which of the two it will use, and limits are checked before anything is uploaded.
 
 | Input | On Cloudflare | In the browser |
 | --- | --- | --- |
-| Images (PNG, JPG, WebP, AVIF, GIF, HEIC) | PNG, JPG, WebP or AVIF through the Images binding, with quality and maximum width | PNG, JPG or WebP, or several photos as one PDF |
-| Video (MP4, MOV, WebM, MKV and more) | MP4 (H.264), M4A audio or a still frame through Media Transformations, for MP4s of up to a minute and 100 MB | MP4, WebM, GIF, MP3 or a still frame. MP3 is offered in both modes and always runs in the browser, because Cloudflare only extracts M4A. Videos that are too long or not an MP4 run here too, whichever mode is set |
+| Images (PNG, JPG, WebP, AVIF, GIF, HEIC) | PNG, JPG, WebP or AVIF through the Images binding, with quality and maximum width | PNG, JPG, WebP or AVIF, or several photos as one PDF. An animated GIF stays animated as WebP |
+| Video (MP4, MOV, WebM, MKV and more) | MP4 (H.264), M4A audio or a still frame through Media Transformations, for MP4s of up to a minute and 100 MB | MP4, WebM, GIF, MP3, M4A or a still frame. MP3 is offered in both modes and always runs in the browser, because Cloudflare only extracts M4A. Videos that are too long or not an MP4 run here too, whichever mode is set |
 | Audio (MP3, WAV, FLAC, OGG and more) | not offered | MP3, WAV, OGG, M4A, or an MP4 that shows a cover image (JPG, PNG or WebP, up to 20 MB and 50 megapixels) for the length of the track |
 
 ## Features
 
 - Image conversion on Cloudflare with quality and maximum width. Images are never stored.
 - Short MP4s to MP4, M4A or a still frame on Cloudflare, streamed through in a single request. Videos are never stored either.
-- Local image, video and audio conversion in the browser with ffmpeg.wasm, so those files never leave the device.
+- Local image, video and audio conversion in the browser, so those files never leave the device. The browser draws and saves images itself, [libheif](https://github.com/strukturag/libheif) opens HEIC photos, libaom writes AVIF, and ffmpeg.wasm does video and audio.
 - A size limit ("Must be under"): photos and videos are made to fit in the browser by quality, bitrate and width. A result above the limit is never offered as a download.
 - Several photos into one A4 PDF in the browser, with sortable pages.
 - Eleven format pages such as `/heic-to-jpg`, plus a sitemap, `robots.txt` and `llms.txt`.
@@ -34,7 +37,13 @@ browser ──▶ Worker (src/index.ts)
              ├─ POST /api/videos ──────────▶ Turnstile + limits + daily quotas ─▶ ticket for one upload
              ├─ PUT  /api/video ───────────▶ ticket ─▶ Media binding ─▶ response (nothing stored)
              └─ GET  /api/quota              remaining daily allowance
+
+in the browser
+  images ─▶ canvas, with src/imgworker.js.txt for HEIC (libheif) and AVIF (libaom)
+  video, audio ─▶ src/ffworker.js.txt (ffmpeg.wasm)
 ```
+
+With `CLOUD_CONVERSION` set to `off`, only the pages and the programs for the browser are served. The routes under `/api/` except `/api/health` answer 410, and the pages load nothing from Turnstile. `src/mode.ts` holds the switch. Text that differs between the two sits side by side in `src/pages.ts`, `src/legal.ts` and, between `<!--cloud-->` and `<!--browser-->` markers, in `src/ui.html`.
 
 One Worker serves the HTTP API, the pages and the font proxy. A Durable Object (`src/usage.ts`) keeps the daily usage counters and deletes them the next day.
 
@@ -88,6 +97,8 @@ npx wrangler secret put TURNSTILE_SECRET
 npm run deploy
 ```
 
+For a copy that converts in the browser only, set `CLOUD_CONVERSION` to `"off"` in `wrangler.jsonc` and skip step 1. Turnstile, Images, the allowances and passes aren't used then.
+
 To use your own domain, uncomment `routes` in `wrangler.jsonc`. Rate-limit `namespace_id`s must be unique per account, so change them if they collide with another Worker. Point `REPO` in `src/pages.ts` and the GitHub links in `src/ui.html` at your fork.
 
 Coming from 1.1.0 or earlier? The bucket `convert-files`, the database `convert-db` and the Workflow `convert-job` aren't used anymore. Nothing deletes old files from that bucket now, so empty and remove it, then delete the other two. Longer videos on Cloudflare (through Stream) are gone as well, because they need storage; 1.1.0 is the last version that has them.
@@ -130,7 +141,7 @@ convert has no accounts and sets no cookies. An analytics script only loads when
 
 Images and videos sent to Cloudflare are converted in a single request and never stored. Their names aren't sent. Files converted in the browser are never uploaded.
 
-IP addresses are only used as a keyed hash that changes every day, for rate limits and quotas. Fonts and the ffmpeg core are served by the Worker, so visitors never connect to Google Fonts, Fontshare or jsDelivr. Turnstile loads only when something is converted on Cloudflare.
+IP addresses are only used as a keyed hash that changes every day, for rate limits and quotas. Fonts, ffmpeg, libheif and the AVIF encoder are served by the Worker, so visitors never connect to Google Fonts, Fontshare or jsDelivr. Turnstile loads only when something is converted on Cloudflare.
 
 The privacy policy and imprint live in `src/legal.ts`, in English and German, at `/privacy`, `/datenschutz`, `/imprint` and `/impressum`. The operator's name, address and contact come from the `LEGAL_*` variables in `wrangler.jsonc`, so set them for your own deployment and check that the text still matches what your copy does.
 
@@ -150,7 +161,7 @@ convert is free software: you can redistribute it and/or modify it under the ter
 
 The "Read the code" link points at this repository. If you fork the service, point it at your fork.
 
-Third-party components keep their own licenses. ffmpeg.wasm (`@ffmpeg/core`, GPL-2.0-or-later including x264) is fetched at runtime from jsDelivr, served by the Worker and is not part of this repository. The brand typefaces are served under their own licenses (ITF Free Font License, SIL OFL).
+Third-party components keep their own licenses. ffmpeg.wasm (`@ffmpeg/core`, GPL-2.0-or-later including x264), libheif (`libheif-js`, LGPL-3.0, with libde265) and the AVIF encoder (`@jsquash/avif`, Apache-2.0, with libavif and libaom under BSD licenses) are fetched at runtime from jsDelivr, served by the Worker and are not part of this repository. The brand typefaces are served under their own licenses (ITF Free Font License, SIL OFL).
 Brand assets are not covered by the MIT License. That includes the Bloom mark, the wordmark, the typefaces and `src/og.png` with its source `assets/og.html`, so please don't use them for forks.
 
 ---

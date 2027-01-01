@@ -1,7 +1,7 @@
 {
   "name": "convert",
   "version": "1.1.0",
-  "description": "Image, video and audio converter on Cloudflare Workers, Images and Media Transformations, with ffmpeg.wasm in the browser. Stores no files.",
+  "description": "Image, video and audio converter that runs in the browser, served by a Cloudflare Worker, with Cloudflare Images and Media Transformations as an option. Stores no files.",
   "scripts": {
     "dev": "wrangler dev --remote",
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json",
