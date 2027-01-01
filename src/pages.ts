@@ -47,8 +47,8 @@ export const UPDATED: Record<string, string> = {
 
 const FAQ: [question: string, answer: Copy][] = [
   ["Are my files stored?", {
-      cloud: "No. What Cloudflare converts goes up, is converted and comes back in one go, and no copy is kept. Everything else never leaves your browser. Save the result before you close the tab, no copy is kept anywhere.",
-      browser: "No, they aren't even uploaded. Your browser converts them on your own device. Save the result before you close the tab, no copy is kept anywhere.",
+      cloud: "No. What Cloudflare converts goes up, is converted and comes back in one go, and no copy is kept. Everything else never leaves your browser. Save the result before you close the tab. No copy is kept anywhere.",
+      browser: "No, they aren't even uploaded. Your browser converts them on your own device. Save the result before you close the tab. No copy is kept anywhere.",
     }],
   ["Which formats never leave my device?", {
       cloud: "WebM, GIF, MP3, WAV and OGG are made by ffmpeg.wasm in your browser, and so is every video that isn't an MP4 of up to a minute and 100 MB. PDFs from photos are put together there too, only HEIC photos may need Cloudflare to open them first. If you switch to “In your browser” before converting, images and short MP4s stay on your device as well.",
